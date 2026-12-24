@@ -1,0 +1,19 @@
+{
+  "name": "Escala Segurança",
+  "short_name": "Segurança",
+  "description": "Escala e saldo de folgas dos agentes de segurança",
+  "lang": "pt-BR",
+  "start_url": ".",
+  "scope": ".",
+  "display": "standalone",
+  "background_color": "#111111",
+  "theme_color": "#111111",
+  "icons": [
+    {
+      "src": "-352401712_1005867357243527_3584881947950458227_n.png",
+      "sizes": "192x192 512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
