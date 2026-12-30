@@ -10,9 +10,9 @@
   "theme_color": "#111111",
   "icons": [
     {
-      "src": "-352401712_1005867357243527_3584881947950458227_n.png",
-      "sizes": "192x192 512x512",
-      "type": "image/png",
+      "src": "icone-cso.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
       "purpose": "any maskable"
     }
   ]
