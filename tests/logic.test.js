@@ -233,3 +233,18 @@ assert.strictEqual(stDel.settings.posto, null, "escolha limpa ao excluir o posto
 assert.strictEqual(app.deletePosto(stDel, "inexistente"), false);
 assert.strictEqual(stDel.postos.length, 1);
 console.log(`OK testes 2.1.4 ${config.area}: posto vazio válido, excluir posto limpa escolha e agentes`);
+
+// 2.1.5: modal do posto só lista tipologias com agentes
+if (config.equipe) {
+  let stGrupos = app.emptyState(config.area);
+  stGrupos.postos.push({ id: "p-cli", name: "CLI" });
+  assert.deepStrictEqual(app.postoGroups(stGrupos, config, "p-cli"), [], "posto vazio não lista tipologia");
+  stGrupos.team.push(
+    { id: "g2", name: "Zeca", matricula: "2", posto: "p-cli", tipologia: "1" },
+    { id: "g1", name: "Ana", matricula: "1", posto: "p-cli", tipologia: "1" },
+    { id: "g3", name: "Beto", matricula: "3", posto: "p-cli", tipologia: "4" });
+  const grupos = app.postoGroups(stGrupos, config, "p-cli");
+  assert.deepStrictEqual(grupos.map(g => g.tip), ["1", "4"], "só tipologias com agentes aparecem");
+  assert.deepStrictEqual(grupos[0].members.map(m => m.name), ["Ana", "Zeca"], "ordem alfabética mantida");
+}
+console.log(`OK testes 2.1.5 ${config.area}: tipologias vazias ocultas no modal do posto`);
