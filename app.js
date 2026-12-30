@@ -1,6 +1,6 @@
 "use strict";
 /* Base comum dos sistemas de escala. A configuração de cada área fica em config.js. */
-const APP_VERSION = "2.1.4";
+const APP_VERSION = "2.1.5";
 const CREDIT_TYPES = ["Folga", "Feriado", "Ponto Facultativo", "Abono", "TRE"];
 const HALF_TYPES = ["Folga", "Feriado", "Ponto Facultativo", "Abono"];
 
@@ -138,6 +138,13 @@ function teamOnDay(state, config, postoId, ds) {
     members: (state.team || []).filter(t => t.posto === postoId && String(t.tipologia) === String(tip))
       .sort((a, b) => a.name.localeCompare(b.name, "pt-BR")) }));
 }
+/* Grupos do modal do posto: só tipologias com agentes incluídos. */
+function postoGroups(state, config, postoId) {
+  return config.tipologias.map(t => t.value).map(tip => ({
+    tip, members: (state.team || []).filter(m2 => m2.posto === postoId && String(m2.tipologia) === String(tip))
+      .sort((a, b) => a.name.localeCompare(b.name, "pt-BR")) }))
+    .filter(g => g.members.length);
+}
 function sortedPostos(state) {
   return [...(state.postos || [])].sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
 }
@@ -263,7 +270,7 @@ function deleteEntry(state, id) {
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { APP_VERSION, statusForDate, diffDays, addDays, fmt, emptyState, normalizeState,
     normalizeVacation, vacationPeriodEnd, vacationDaysTotal, vacationOn, isAbonoPecuniarioPeriods,
-    workingTipologias, teamOnDay, sortedPostos, deletePosto, remaining, usedAmount,
+    workingTipologias, teamOnDay, postoGroups, sortedPostos, deletePosto, remaining, usedAmount,
     balances, abonoWarnings, validateBackup, migrateOld, deleteEntry, creditLabel };
 }
 
@@ -871,22 +878,19 @@ function openPostoCreateModal() {
 function openPostoModal(postoId) {
   const posto = state.postos.find(q => q.id === postoId);
   if (!posto) return;
-  const groups = CONFIG.tipologias.map(t => t.value).map(tip => ({
-    tip, members: state.team.filter(m2 => m2.posto === posto.id && String(m2.tipologia) === String(tip))
-      .sort((a, b) => a.name.localeCompare(b.name, "pt-BR")) }));
+  const groups = postoGroups(state, CONFIG, posto.id);
   openModal(posto.name, `
     ${CONFIG.simbolo ? `<div class="modal-symbol"><img src="${CONFIG.simbolo}" alt="Símbolo do CSO"></div>` : ""}
     <p class="posto-modal-name"><strong>${esc(posto.name)}</strong></p>
-    ${groups.map(g => `
+    ${groups.length ? groups.map(g => `
       <h3 class="team-group-title">Tipologia ${esc(g.tip)}</h3>
       <ul class="extrato-list notranslate" translate="no">
-      ${g.members.length ? g.members.map(m2 => `
+      ${g.members.map(m2 => `
         <li class="extrato-item"><div class="item-info"><strong>${esc(m2.name)}</strong>
         ${m2.matricula ? `<span>Matrícula ${esc(m2.matricula)}</span>` : ""}</div>
         <button type="button" class="icon-action" data-agent-edit="${esc(m2.id)}" aria-label="Editar ${esc(m2.name)}" title="Editar agente">✏️</button>
-        <button type="button" class="delete-btn" data-agent-del="${esc(m2.id)}" aria-label="Excluir ${esc(m2.name)}" title="Excluir agente">🗑️</button></li>`).join("")
-        : `<li class="empty-state small">Nenhum agente nesta tipologia.</li>`}
-      </ul>`).join("")}
+        <button type="button" class="delete-btn" data-agent-del="${esc(m2.id)}" aria-label="Excluir ${esc(m2.name)}" title="Excluir agente">🗑️</button></li>`).join("")}
+      </ul>`).join("") : `<p class="hint left">Nenhum agente cadastrado ainda. Inclua os agentes abaixo.</p>`}
     <h3 class="team-group-title">Incluir agente</h3>
     <label class="form-label" for="agent-name">Nome do agente</label>
     <input type="text" id="agent-name" autocomplete="off" placeholder="Nome">
