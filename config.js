@@ -9,7 +9,7 @@ const ESCALA_CONFIG = {
   cycleDays: 5,
   tipologias: [{value:"1",label:"1"}, {value:"2",label:"2"}, {value:"3",label:"3"}, {value:"4",label:"4"}, {value:"5",label:"5"}],
   equipe: true,
-  simbolo: "simbolo-cso.png",
+  simbolo: "simbolo-cso.svg",
   defaultInspetoria: "CLI",
   inspetorias: [{value:"CTI",label:"CTI — Central"}, {value:"CLI",label:"CLI — Ceilândia"}, {value:"REI",label:"REI — Relógio"}, {value:"SAI",label:"SAI — Samambaia"}],
   patterns: { "1":"FTTTF", "2":"FFTTT", "3":"TFFTT", "4":"TTFFT", "5":"TTTFF" }
