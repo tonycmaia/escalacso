@@ -1,6 +1,6 @@
-const CACHE = "escala-seguranca-v2.1.4";
+const CACHE = "escala-seguranca-v2.1.5";
 const ASSETS = ["./", "index.html", "config.js", "app.js", "style.css", "manifest.json",
-  "-352401712_1005867357243527_3584881947950458227_n.png", "qr.svg", "simbolo-cso.svg", "escala.html", "saldodefolgas.html", "configuracoes.html"];
+  "qr.svg", "simbolo-cso.svg", "icone-cso.svg", "escala.html", "saldodefolgas.html", "configuracoes.html"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));
 });
