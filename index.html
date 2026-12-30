@@ -135,27 +135,19 @@
         </div>
 
         <div id="equipe-section" class="hidden">
-          <h2>Cadastrar equipe de trabalho</h2>
-          <p class="hint left">Cadastre os colaboradores de cada inspetoria e tipologia. No calendário, os numerozinhos mostram quais tipologias trabalham no dia; tocando no dia, aparecem os nomes da inspetoria de preferência.</p>
-          <label class="setting-label" for="team-inspetoria">Inspetoria
-            <select id="team-inspetoria"></select>
-          </label>
-          <label class="setting-label" for="team-tipologia">Tipologia
-            <select id="team-tipologia"></select>
-          </label>
-          <label class="setting-label" for="team-name">Nome do colaborador
-            <input type="text" id="team-name" autocomplete="off" placeholder="Nome">
-          </label>
-          <button id="btn-team-add" class="primary-btn full" type="button">+ Incluir colaborador</button>
-          <ul id="team-list" class="extrato-list notranslate" translate="no"></ul>
+          <h2>Postos de trabalho e equipe</h2>
+          <p class="hint left">Cadastre os postos do seu jeito — inspetoria, CFTV ou outro setor — e, dentro de cada um, os agentes de cada tipologia, com nome e matrícula. No calendário, os numerozinhos mostram quais tipologias trabalham no dia; tocando no dia, aparece a equipe do seu posto.</p>
+          <button id="btn-posto-add" class="primary-btn full" type="button">+ Incluir inspetoria</button>
+          <p class="hint left" id="posto-empty">Nenhum posto cadastrado ainda. Toque em <strong>Incluir inspetoria</strong> para criar o primeiro, por exemplo CLI ou CFTV.</p>
+          <div id="posto-chips" class="posto-chips"></div>
         </div>
 
         <h2>Preferências</h2>
+        <label class="setting-label hidden" id="posto-wrap" for="default-posto">Meu posto de trabalho
+          <select id="default-posto"></select>
+        </label>
         <label class="setting-label" for="default-tip">Minha tipologia padrão
           <select id="default-tip"></select>
-        </label>
-        <label class="setting-label hidden" id="inspetoria-wrap" for="default-inspetoria">Minha inspetoria de preferência
-          <select id="default-inspetoria"></select>
         </label>
         <label class="setting-label" for="font-size">Tamanho da fonte
           <select id="font-size"><option value="normal">Normal</option><option value="grande">Grande</option></select>
@@ -171,7 +163,7 @@
             <p>Folga, feriado, ponto facultativo e abono podem ser utilizados de forma integral (1) ou pela metade (0,5). <strong>TRE é sempre inteiro</strong>, no cadastro e na utilização.</p>
             <p>Abonos não são concedidos automaticamente: cadastre a quantidade real recebida no ano. Em dezembro o aplicativo avisa se houver abono perto de vencer.</p>
             <p>Toque em um dia para escrever uma <strong>observação</strong> daquele dia: dia com observação ganha um pontinho laranja no calendário. Cadastre suas <strong>férias</strong> no botão FÉRIAS da tela principal, por período aquisitivo e em até dois períodos: os dias ficam dentro de uma caixa amarela, sem apagar a cor de trabalho/folga. No botão OBSERVAÇÕES você lê todas as observações em ordem cronológica.</p>
-            <p>Os <strong>numerozinhos</strong> no dia mostram quais tipologias trabalham; tocando no dia, o modal mostra o símbolo do CSO, a inspetoria de preferência e os nomes da equipe daquele dia. Cadastre a equipe em Configurações, por inspetoria (CTI, CLI, REI, SAI) e tipologia.</p>
+            <p>Os <strong>numerozinhos</strong> no dia mostram quais tipologias trabalham; tocando no dia, o modal mostra o símbolo do CSO, o seu posto de trabalho e a equipe daquele dia. Cadastre os postos em Configurações, no botão <strong>Incluir inspetoria</strong> — pode ser inspetoria, CFTV ou outro setor — e dentro de cada posto inclua os agentes por tipologia, com nome e matrícula.</p>
             <p>A tela fica acesa enquanto o aplicativo estiver aberto, a partir do primeiro toque.</p>
             <p>Para corrigir um lançamento, apague somente ele no extrato e cadastre novamente.</p>
           </div>

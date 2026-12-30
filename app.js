@@ -1,6 +1,6 @@
 "use strict";
 /* Base comum dos sistemas de escala. A configuração de cada área fica em config.js. */
-const APP_VERSION = "2.1.2";
+const APP_VERSION = "2.1.3";
 const CREDIT_TYPES = ["Folga", "Feriado", "Ponto Facultativo", "Abono", "TRE"];
 const HALF_TYPES = ["Folga", "Feriado", "Ponto Facultativo", "Abono"];
 
@@ -28,8 +28,8 @@ function fmt(n) {
 function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 9); }
 function emptyState(area) {
   return { version: 2, area,
-    settings: { tipologia: null, fontSize: "normal", lastBackup: null, inspetoria: null },
-    entries: [], observations: {}, vacations: [], team: [] };
+    settings: { tipologia: null, fontSize: "normal", lastBackup: null, posto: null },
+    entries: [], observations: {}, vacations: [], postos: [], team: [] };
 }
 /* Completa campos novos (2.1.0) em dados antigos/backup antigo, sem perder nada. */
 function normalizeState(st, area) {
@@ -39,15 +39,54 @@ function normalizeState(st, area) {
   if (!("tipologia" in st.settings)) st.settings.tipologia = null;
   if (!st.settings.fontSize) st.settings.fontSize = "normal";
   if (!("lastBackup" in st.settings)) st.settings.lastBackup = null;
-  if (!("inspetoria" in st.settings)) st.settings.inspetoria = null;
+  if (!("posto" in st.settings)) st.settings.posto = null;
   if (!Array.isArray(st.entries)) st.entries = [];
   if (!st.observations || typeof st.observations !== "object" || Array.isArray(st.observations)) st.observations = {};
   for (const [k, v] of Object.entries(st.observations))
     if (!parseDateStr(k) || typeof v !== "string" || !v.trim()) delete st.observations[k];
   if (!Array.isArray(st.vacations)) st.vacations = [];
   st.vacations = st.vacations.map(normalizeVacation).filter(Boolean);
+  /* Postos de trabalho (2.1.3): cadastrados pelo usuário, sem inspetorias prontas.
+     Dados antigos (agente com "inspetoria": "CLI") convertem: cada inspetoria
+     que tinha agentes vira um posto com esse nome, sem perder ninguém.
+     A preferência antiga só vira posto se já havia agentes nela — o padrão
+     automático "CLI" das versões anteriores não cria posto sozinho. */
+  if (!Array.isArray(st.postos)) st.postos = [];
+  const postosById = new Map(), postosByName = new Map();
+  for (const q of st.postos) {
+    if (!q || !q.id || typeof q.name !== "string" || !q.name.trim()) continue;
+    const name = q.name.trim(), key = name.toLocaleLowerCase("pt-BR");
+    if (postosByName.has(key)) continue;
+    const posto = { id: String(q.id), name };
+    postosById.set(posto.id, posto); postosByName.set(key, posto);
+  }
+  const ensurePosto = name => {
+    const clean = String(name || "").trim();
+    if (!clean) return null;
+    const key = clean.toLocaleLowerCase("pt-BR");
+    if (!postosByName.has(key)) {
+      const posto = { id: "posto-" + uid(), name: clean };
+      postosById.set(posto.id, posto); postosByName.set(key, posto);
+    }
+    return postosByName.get(key);
+  };
   if (!Array.isArray(st.team)) st.team = [];
-  st.team = st.team.filter(t => t && t.id && typeof t.name === "string" && t.name.trim() && t.inspetoria && t.tipologia);
+  st.team = st.team.filter(t => t && t.id && typeof t.name === "string" && t.name.trim() && t.tipologia &&
+    (t.posto || t.inspetoria)).map(t => {
+    let posto = t.posto ? postosById.get(String(t.posto)) : null;
+    if (!posto && t.inspetoria) posto = ensurePosto(t.inspetoria);
+    if (!posto) return null;
+    return { id: String(t.id), name: t.name.trim(),
+      matricula: typeof t.matricula === "string" ? t.matricula.trim() : "",
+      posto: posto.id, tipologia: String(t.tipologia) };
+  }).filter(Boolean);
+  st.postos = [...postosById.values()];
+  if (st.settings.posto && !postosById.has(String(st.settings.posto))) st.settings.posto = null;
+  if (!st.settings.posto && st.settings.inspetoria) {
+    const antigo = postosByName.get(String(st.settings.inspetoria).trim().toLocaleLowerCase("pt-BR"));
+    if (antigo) st.settings.posto = antigo.id;
+  }
+  delete st.settings.inspetoria;
   return st;
 }
 /* Férias (2.1.1): { id, aquisitivo: ano, periods: [{ start, days }] } — até 2 períodos.
@@ -93,10 +132,14 @@ function workingTipologias(config, ds) {
   return config.tipologias.map(t => t.value)
     .filter(t => statusForDate(config, t, ds) === "Trabalha");
 }
-function teamOnDay(state, config, inspetoria, ds) {
+function teamOnDay(state, config, postoId, ds) {
   const working = workingTipologias(config, ds);
   return working.map(tip => ({ tipologia: tip,
-    members: (state.team || []).filter(t => t.inspetoria === inspetoria && String(t.tipologia) === String(tip)) }));
+    members: (state.team || []).filter(t => t.posto === postoId && String(t.tipologia) === String(tip))
+      .sort((a, b) => a.name.localeCompare(b.name, "pt-BR")) }));
+}
+function sortedPostos(state) {
+  return [...(state.postos || [])].sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
 }
 function usedAmount(state, creditId) {
   return state.entries.filter(e => e.kind === "use" && e.creditId === creditId)
@@ -171,6 +214,8 @@ function validateBackup(data, area) {
     return { ok: false, error: "Backup com férias inválidas." };
   if (st.team !== undefined && !Array.isArray(st.team))
     return { ok: false, error: "Backup com equipe inválida." };
+  if (st.postos !== undefined && !Array.isArray(st.postos))
+    return { ok: false, error: "Backup com postos de trabalho inválidos." };
   return { ok: true, state: normalizeState(st, area) };
 }
 function migrateOld(old, area) {
@@ -209,7 +254,7 @@ function deleteEntry(state, id) {
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { APP_VERSION, statusForDate, diffDays, addDays, fmt, emptyState, normalizeState,
     normalizeVacation, vacationPeriodEnd, vacationDaysTotal, vacationOn, isAbonoPecuniarioPeriods,
-    workingTipologias, teamOnDay, remaining, usedAmount,
+    workingTipologias, teamOnDay, sortedPostos, remaining, usedAmount,
     balances, abonoWarnings, validateBackup, migrateOld, deleteEntry, creditLabel };
 }
 
@@ -345,19 +390,21 @@ function closeModal() {
   }
   if (lastFocus && lastFocus.focus) lastFocus.focus();
 }
-function confirmModal(title, text, confirmLabel, onConfirm, danger) {
+function confirmModal(title, text, confirmLabel, onConfirm, danger, onCancel) {
   openModal(title, `<p>${esc(text)}</p><div class="modal-actions">
     <button type="button" class="btn-cancel" id="m-cancel">Cancelar</button>
     <button type="button" class="${danger ? "btn-danger" : "primary-btn"}" id="m-ok">${esc(confirmLabel)}</button></div>`);
-  $("#m-cancel").onclick = closeModal;
+  $("#m-cancel").onclick = () => { closeModal(); if (onCancel) onCancel(); };
   $("#m-ok").onclick = () => { closeModal(); onConfirm(); };
 }
 
 /* ---------- Adquirir / utilizar ---------- */
-function inspetoriaAtual() {
+function postoAtual() {
   if (!CONFIG.equipe) return null;
-  const valid = CONFIG.inspetorias.map(i => i.value);
-  return valid.includes(state.settings.inspetoria) ? state.settings.inspetoria : CONFIG.defaultInspetoria;
+  return (state.postos || []).find(q => q.id === state.settings.posto) || null;
+}
+function agentLabel(m2) {
+  return m2.matricula ? `${m2.name} · matrícula ${m2.matricula}` : m2.name;
 }
 function folgaStatusHtml(ds) {
   const lines = [];
@@ -372,20 +419,23 @@ function folgaStatusHtml(ds) {
   return lines.length ? `<div class="day-folga-status">${lines.map(l => `<p>${l}</p>`).join("")}</div>` : "";
 }
 function openDayModal(ds) {
-  const insp = inspetoriaAtual();
-  const inspLabel = insp ? (CONFIG.inspetorias.find(i => i.value === insp) || {}).label || insp : "";
+  const posto = postoAtual();
   const vac = vacationOn(state, ds);
-  const teamHtml = CONFIG.equipe ? `
+  const teamHtml = CONFIG.equipe ? (posto ? `
     <div class="day-team">
-      <h4>Equipe de trabalho — ${esc(inspLabel)}</h4>
-      ${teamOnDay(state, CONFIG, insp, ds).map(g => `
+      <h4>Equipe de trabalho — ${esc(posto.name)}</h4>
+      ${teamOnDay(state, CONFIG, posto.id, ds).map(g => `
         <p class="team-line"><strong>Tipologia ${esc(g.tipologia)}:</strong>
-        ${g.members.length ? g.members.map(m2 => esc(m2.name)).join(", ") : "<em>sem cadastro</em>"}</p>`).join("")}
-    </div>` : "";
+        ${g.members.length ? g.members.map(m2 => esc(agentLabel(m2))).join(", ") : "<em>sem cadastro</em>"}</p>`).join("")}
+    </div>` : `
+    <div class="day-team">
+      <p class="team-line">Nenhum posto de trabalho escolhido. Cadastre o seu em
+      <strong>Configurações → Incluir inspetoria</strong> para ver a equipe do dia aqui.</p>
+    </div>`) : "";
   const obsAtual = state.observations[ds] || "";
   openModal(fmtDate(ds), `
     ${CONFIG.equipe && CONFIG.simbolo ? `<div class="modal-symbol"><img src="${CONFIG.simbolo}" alt="Símbolo do CSO"></div>` : ""}
-    ${CONFIG.equipe ? `<p class="modal-insp">${esc(inspLabel)} · ${fmtDate(ds)}</p>` : ""}
+    ${CONFIG.equipe ? `<p class="modal-insp">${posto ? esc(posto.name) + " · " : ""}${fmtDate(ds)}</p>` : ""}
     ${vac ? `<p class="day-vacation-line">🏖️ Férias (período aquisitivo ${vac.aquisitivo})</p>` : ""}
     ${teamHtml}
     ${folgaStatusHtml(ds)}
@@ -601,10 +651,9 @@ function renderConfig() {
   $("#font-size").value = state.settings.fontSize || "normal";
   $("#about-text").textContent = `${CONFIG.title} · versão ${APP_VERSION}. Dados salvos somente neste aparelho.`;
   if (CONFIG.equipe) {
-    $("#inspetoria-wrap").classList.remove("hidden");
+    $("#posto-wrap").classList.remove("hidden");
     $("#equipe-section").classList.remove("hidden");
-    $("#default-inspetoria").value = inspetoriaAtual();
-    renderTeam();
+    renderPostos();
   }
   updateStorageStatus();
 }
@@ -770,53 +819,120 @@ function renderObservations() {
       openDayModal(btn.dataset.obsDate);
     });
 }
-function renderTeam() {
-  const insp = $("#team-inspetoria").value || inspetoriaAtual();
+/* ---------- Postos de trabalho e equipe (2.1.3) ---------- */
+function renderPostos() {
+  const postos = sortedPostos(state);
+  const sel = $("#default-posto");
+  sel.innerHTML = postos.length
+    ? `<option value="">Selecione o seu posto...</option>` +
+      postos.map(q => `<option value="${esc(q.id)}">${esc(q.name)}</option>`).join("")
+    : `<option value="">Nenhum posto cadastrado</option>`;
+  sel.value = state.settings.posto || "";
+  sel.disabled = !postos.length;
+  $("#posto-chips").innerHTML = postos.map(q =>
+    `<button type="button" class="posto-chip${q.id === state.settings.posto ? " selected" : ""}"
+       data-posto-open="${esc(q.id)}" aria-label="Abrir ${esc(q.name)}">${esc(q.name)}</button>`).join("");
+  $("#posto-empty").classList.toggle("hidden", postos.length > 0);
+  document.querySelectorAll("[data-posto-open]").forEach(btn =>
+    btn.onclick = () => openPostoModal(btn.dataset.postoOpen));
+}
+function openPostoCreateModal() {
+  openModal("Incluir inspetoria", `
+    <p>Crie o posto de trabalho com o nome que você usa: pode ser uma inspetoria,
+    o CFTV ou outro setor. Depois é só incluir os agentes de cada tipologia.</p>
+    <label class="form-label" for="posto-name">Nome do posto</label>
+    <input type="text" id="posto-name" autocomplete="off" placeholder="Ex.: CLI">
+    <div class="modal-actions"><button type="button" class="btn-cancel" id="m-cancel">Cancelar</button>
+    <button type="button" class="primary-btn" id="save-posto">Salvar e incluir agentes</button></div>`);
+  $("#m-cancel").onclick = closeModal;
+  $("#posto-name").focus();
+  $("#save-posto").onclick = () => {
+    const name = $("#posto-name").value.trim();
+    if (!name) return toast("Informe o nome do posto.");
+    if (state.postos.some(q => q.name.toLocaleLowerCase("pt-BR") === name.toLocaleLowerCase("pt-BR")))
+      return toast(`O posto ${name} já está cadastrado.`);
+    const posto = { id: "posto-" + uid(), name };
+    state.postos.push(posto);
+    if (!state.settings.posto) state.settings.posto = posto.id;
+    saveState(); renderPostos();
+    toast(`Posto ${name} criado.`);
+    openPostoModal(posto.id);
+  };
+}
+function openPostoModal(postoId) {
+  const posto = state.postos.find(q => q.id === postoId);
+  if (!posto) return;
   const groups = CONFIG.tipologias.map(t => t.value).map(tip => ({
-    tip, members: state.team.filter(m2 => m2.inspetoria === insp && String(m2.tipologia) === String(tip))
+    tip, members: state.team.filter(m2 => m2.posto === posto.id && String(m2.tipologia) === String(tip))
       .sort((a, b) => a.name.localeCompare(b.name, "pt-BR")) }));
-  $("#team-list").innerHTML = groups.map(g => `
-    <h3 class="team-group-title">Tipologia ${esc(g.tip)}</h3>
-    ${g.members.length ? g.members.map(m2 => `
-      <li class="extrato-item"><div class="item-info"><strong>${esc(m2.name)}</strong>
-      <span>${esc((CONFIG.inspetorias.find(i => i.value === m2.inspetoria) || {}).label || m2.inspetoria)} · Tipologia ${esc(m2.tipologia)}</span></div>
-      <button type="button" class="icon-action" data-team-edit="${m2.id}" aria-label="Editar ${esc(m2.name)}" title="Editar colaborador">✏️</button>
-      <button type="button" class="delete-btn" data-team-del="${m2.id}" aria-label="Excluir ${esc(m2.name)}" title="Excluir colaborador">🗑️</button></li>`).join("")
-      : `<li class="empty-state small">Nenhum colaborador nesta tipologia.</li>`}`).join("");
-  document.querySelectorAll("[data-team-edit]").forEach(btn =>
-    btn.onclick = () => openTeamEditModal(btn.dataset.teamEdit));
-  document.querySelectorAll("[data-team-del]").forEach(btn => btn.onclick = () => {
-    const m2 = state.team.find(x => x.id === btn.dataset.teamDel);
-    confirmModal("Excluir colaborador",
-      `Excluir ${m2.name} da equipe (${m2.inspetoria}, tipologia ${m2.tipologia})?`,
+  openModal(posto.name, `
+    ${CONFIG.simbolo ? `<div class="modal-symbol"><img src="${CONFIG.simbolo}" alt="Símbolo do CSO"></div>` : ""}
+    <p class="posto-modal-name"><strong>${esc(posto.name)}</strong></p>
+    ${groups.map(g => `
+      <h3 class="team-group-title">Tipologia ${esc(g.tip)}</h3>
+      <ul class="extrato-list notranslate" translate="no">
+      ${g.members.length ? g.members.map(m2 => `
+        <li class="extrato-item"><div class="item-info"><strong>${esc(m2.name)}</strong>
+        ${m2.matricula ? `<span>Matrícula ${esc(m2.matricula)}</span>` : ""}</div>
+        <button type="button" class="icon-action" data-agent-edit="${esc(m2.id)}" aria-label="Editar ${esc(m2.name)}" title="Editar agente">✏️</button>
+        <button type="button" class="delete-btn" data-agent-del="${esc(m2.id)}" aria-label="Excluir ${esc(m2.name)}" title="Excluir agente">🗑️</button></li>`).join("")
+        : `<li class="empty-state small">Nenhum agente nesta tipologia.</li>`}
+      </ul>`).join("")}
+    <h3 class="team-group-title">Incluir agente</h3>
+    <label class="form-label" for="agent-name">Nome do agente</label>
+    <input type="text" id="agent-name" autocomplete="off" placeholder="Nome">
+    <label class="form-label" for="agent-matricula">Matrícula</label>
+    <input type="text" id="agent-matricula" autocomplete="off" inputmode="numeric" placeholder="Matrícula">
+    <label class="form-label" for="agent-tipologia">Tipologia</label>
+    <select id="agent-tipologia">${CONFIG.tipologias.map(t =>
+      `<option value="${t.value}">${esc(t.label)}</option>`).join("")}</select>
+    <div class="modal-actions">
+      <button type="button" class="btn-cancel" id="posto-close">Fechar</button>
+      <button type="button" class="primary-btn" id="agent-add">+ Incluir agente</button>
+    </div>`);
+  $("#posto-close").onclick = () => { closeModal(); renderPostos(); };
+  $("#agent-add").onclick = () => {
+    const name = $("#agent-name").value.trim();
+    if (!name) return toast("Informe o nome do agente.");
+    state.team.push({ id: uid(), name, matricula: $("#agent-matricula").value.trim(),
+      posto: posto.id, tipologia: $("#agent-tipologia").value });
+    saveState(); toast(`${name} incluído em ${posto.name}.`);
+    openPostoModal(posto.id);
+  };
+  document.querySelectorAll("[data-agent-edit]").forEach(btn =>
+    btn.onclick = () => openAgentEditModal(btn.dataset.agentEdit));
+  document.querySelectorAll("[data-agent-del]").forEach(btn => btn.onclick = () => {
+    const m2 = state.team.find(x => x.id === btn.dataset.agentDel);
+    confirmModal("Excluir agente",
+      `Excluir ${m2.name} de ${posto.name} (tipologia ${m2.tipologia})?`,
       "Excluir", () => {
         state.team = state.team.filter(x => x.id !== m2.id);
-        saveState(); renderTeam(); toast("Colaborador excluído.");
-      }, true);
+        saveState(); toast("Agente excluído."); openPostoModal(posto.id);
+      }, true, () => openPostoModal(posto.id));
   });
 }
-function openTeamEditModal(id) {
+function openAgentEditModal(id) {
   const m2 = state.team.find(x => x.id === id);
   if (!m2) return;
-  openModal("Editar colaborador", `
+  openModal("Editar agente", `
     <label class="form-label" for="edit-name">Nome</label>
     <input type="text" id="edit-name" value="${esc(m2.name)}" autocomplete="off">
-    <label class="form-label" for="edit-inspetoria">Inspetoria</label>
-    <select id="edit-inspetoria">${CONFIG.inspetorias.map(i =>
-      `<option value="${i.value}"${i.value === m2.inspetoria ? " selected" : ""}>${esc(i.label)}</option>`).join("")}</select>
+    <label class="form-label" for="edit-matricula">Matrícula</label>
+    <input type="text" id="edit-matricula" value="${esc(m2.matricula || "")}" autocomplete="off" inputmode="numeric">
     <label class="form-label" for="edit-tipologia">Tipologia</label>
     <select id="edit-tipologia">${CONFIG.tipologias.map(t =>
       `<option value="${t.value}"${String(t.value) === String(m2.tipologia) ? " selected" : ""}>${esc(t.label)}</option>`).join("")}</select>
     <div class="modal-actions"><button type="button" class="btn-cancel" id="m-cancel">Cancelar</button>
-    <button type="button" class="primary-btn" id="save-team-edit">Salvar</button></div>`);
-  $("#m-cancel").onclick = closeModal;
-  $("#save-team-edit").onclick = () => {
+    <button type="button" class="primary-btn" id="save-agent-edit">Salvar</button></div>`);
+  $("#m-cancel").onclick = () => openPostoModal(m2.posto);
+  $("#save-agent-edit").onclick = () => {
     const name = $("#edit-name").value.trim();
-    if (!name) return toast("Informe o nome do colaborador.");
+    if (!name) return toast("Informe o nome do agente.");
     m2.name = name;
-    m2.inspetoria = $("#edit-inspetoria").value;
+    m2.matricula = $("#edit-matricula").value.trim();
     m2.tipologia = $("#edit-tipologia").value;
-    saveState(); closeModal(); renderConfig(); toast("Colaborador atualizado.");
+    saveState(); toast("Agente atualizado.");
+    openPostoModal(m2.posto);
   };
 }
 async function updateStorageStatus() {
@@ -854,7 +970,8 @@ async function importBackup(file) {
   const extras = [];
   if (Object.keys(r.state.observations).length) extras.push(`${Object.keys(r.state.observations).length} observação(ões)`);
   if (r.state.vacations.length) extras.push(`${r.state.vacations.length} férias`);
-  if (r.state.team.length) extras.push(`${r.state.team.length} colaborador(es) da equipe`);
+  if (r.state.postos.length) extras.push(`${r.state.postos.length} posto(s) de trabalho`);
+  if (r.state.team.length) extras.push(`${r.state.team.length} agente(s) da equipe`);
   confirmModal("Importar backup",
     `Backup de ${data.exportedAt ? fmtDate(data.exportedAt.slice(0, 10)) : "data desconhecida"} com ${credits} crédito(s) e ${uses} utilização(ões)${extras.length ? ", " + extras.join(", ") : ""}. Ele substituirá os dados atuais deste aparelho. Continuar?`,
     "Substituir dados", () => {
@@ -894,14 +1011,7 @@ function init() {
   $("#area-title").textContent = CONFIG.title.toUpperCase();
   const tipOptions = CONFIG.tipologias.map(t => `<option value="${t.value}">${t.label}</option>`).join("");
   $("#tip").innerHTML = tipOptions; $("#default-tip").innerHTML = tipOptions;
-  if (CONFIG.equipe) {
-    const inspOptions = CONFIG.inspetorias.map(i => `<option value="${i.value}">${esc(i.label)}</option>`).join("");
-    $("#default-inspetoria").innerHTML = inspOptions;
-    $("#team-inspetoria").innerHTML = inspOptions;
-    $("#team-tipologia").innerHTML = tipOptions;
-    if (!state.settings.inspetoria) state.settings.inspetoria = CONFIG.defaultInspetoria;
-    $("#team-inspetoria").value = inspetoriaAtual();
-  }
+  if (CONFIG.equipe) renderPostos();
   if (!state.settings.tipologia) state.settings.tipologia = CONFIG.tipologias[0].value;
   applySettings(); saveState();
   document.querySelectorAll("[data-go]").forEach(b => b.onclick = () => showView(b.dataset.go));
@@ -937,20 +1047,12 @@ function init() {
   $("#obs-search").oninput = renderObservations;
   $("#obs-close").onclick = () => showView("menu");
   if (CONFIG.equipe) {
-    $("#default-inspetoria").onchange = e => {
-      state.settings.inspetoria = e.target.value; saveState();
-      $("#team-inspetoria").value = e.target.value; renderTeam();
-      toast("Inspetoria de preferência salva.");
+    $("#default-posto").onchange = e => {
+      state.settings.posto = e.target.value || null; saveState(); renderPostos();
+      const posto = postoAtual();
+      toast(posto ? `Seu posto de trabalho: ${posto.name}.` : "Posto de trabalho limpo.");
     };
-    $("#team-inspetoria").onchange = renderTeam;
-    $("#btn-team-add").onclick = () => {
-      const name = $("#team-name").value.trim();
-      if (!name) return toast("Informe o nome do colaborador.");
-      state.team.push({ id: uid(), name,
-        inspetoria: $("#team-inspetoria").value, tipologia: $("#team-tipologia").value });
-      saveState(); $("#team-name").value = ""; renderTeam();
-      toast(`${name} incluído na equipe.`);
-    };
+    $("#btn-posto-add").onclick = openPostoCreateModal;
   }
   $("#font-size").onchange = e => { state.settings.fontSize = e.target.value; saveState(); applySettings(); };
   $("#btn-export").onclick = exportBackup;
