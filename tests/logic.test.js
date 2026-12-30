@@ -248,3 +248,24 @@ if (config.equipe) {
   assert.deepStrictEqual(grupos[0].members.map(m => m.name), ["Ana", "Zeca"], "ordem alfabética mantida");
 }
 console.log(`OK testes 2.1.5 ${config.area}: tipologias vazias ocultas no modal do posto`);
+
+// 2.1.6: seleção temporária da tela Escala não sobrescreve o padrão das configurações
+if (config.equipe) {
+  let stSel = app.emptyState(config.area);
+  stSel.postos.push({ id: "p-cli", name: "CLI" }, { id: "p-cftv", name: "CFTV" });
+  stSel.settings.posto = "p-cli";
+  stSel.settings.tipologia = "1";
+  const sessao = app.defaultSelection(stSel, config);
+  assert.deepStrictEqual(sessao, { posto: "p-cli", tipologia: "1" }, "ao abrir, tela vem com o padrão");
+  sessao.posto = "p-cftv"; sessao.tipologia = "3";
+  assert.strictEqual(stSel.settings.posto, "p-cli", "alternar na tela não muda o posto padrão");
+  assert.strictEqual(stSel.settings.tipologia, "1", "alternar na tela não muda a tipologia padrão");
+  assert.strictEqual(app.headerSelectionLabel(stSel, config, sessao), "CFTV · Tipologia 3");
+  assert.strictEqual(app.headerSelectionLabel(stSel, config, app.defaultSelection(stSel, config)), "CLI · Tipologia 1");
+  let stSemPosto = app.emptyState(config.area);
+  assert.strictEqual(app.defaultSelection(stSemPosto, config).posto, null);
+  assert.ok(app.headerSelectionLabel(stSemPosto, config, app.defaultSelection(stSemPosto, config)).includes("Tipologia"));
+  stSel.settings.posto = "inexistente";
+  assert.strictEqual(app.defaultSelection(stSel, config).posto, null, "padrão inválido não quebra");
+}
+console.log(`OK testes 2.1.6 ${config.area}: posto rápido na Escala, padrão preservado, cabeçalho dinâmico`);

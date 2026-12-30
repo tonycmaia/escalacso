@@ -1,6 +1,6 @@
 "use strict";
 /* Base comum dos sistemas de escala. A configuração de cada área fica em config.js. */
-const APP_VERSION = "2.1.5";
+const APP_VERSION = "2.1.6";
 const CREDIT_TYPES = ["Folga", "Feriado", "Ponto Facultativo", "Abono", "TRE"];
 const HALF_TYPES = ["Folga", "Feriado", "Ponto Facultativo", "Abono"];
 
@@ -148,6 +148,22 @@ function postoGroups(state, config, postoId) {
 function sortedPostos(state) {
   return [...(state.postos || [])].sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
 }
+
+/* Seleção padrão (Configurações) vs seleção temporária da tela Escala (2.1.6):
+   ao abrir o app, a tela vem com o padrão; alternar na tela não sobrescreve o padrão. */
+function defaultSelection(state, config) {
+  const posto = (state.postos || []).some(q => q.id === state.settings.posto)
+    ? state.settings.posto : null;
+  const tipologia = config.tipologias.some(t => String(t.value) === String(state.settings.tipologia))
+    ? String(state.settings.tipologia) : String(config.tipologias[0].value);
+  return { posto, tipologia };
+}
+function headerSelectionLabel(state, config, selection) {
+  const sel = selection || defaultSelection(state, config);
+  const posto = (state.postos || []).find(q => q.id === sel.posto) || null;
+  return posto ? `${posto.name} · Tipologia ${sel.tipologia}`
+    : `Cadastre seu posto · Tipologia ${sel.tipologia}`;
+}
 /* Exclui o posto e seus agentes; se era o posto escolhido, limpa a escolha. */
 function deletePosto(state, postoId) {
   const before = (state.postos || []).length;
@@ -270,7 +286,8 @@ function deleteEntry(state, id) {
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { APP_VERSION, statusForDate, diffDays, addDays, fmt, emptyState, normalizeState,
     normalizeVacation, vacationPeriodEnd, vacationDaysTotal, vacationOn, isAbonoPecuniarioPeriods,
-    workingTipologias, teamOnDay, postoGroups, sortedPostos, deletePosto, remaining, usedAmount,
+    workingTipologias, teamOnDay, postoGroups, sortedPostos, deletePosto,
+    defaultSelection, headerSelectionLabel, remaining, usedAmount,
     balances, abonoWarnings, validateBackup, migrateOld, deleteEntry, creditLabel };
 }
 
@@ -281,6 +298,7 @@ let state = loadState();
 let viewMonth = (() => { const t = new Date(); return { y: t.getFullYear(), m: t.getMonth() }; })();
 let holidays = {}; let deferredInstall = null; let lastFocus = null;
 let modalReturn = null; // volta à lista de observações na mesma posição
+let sessionSelection = defaultSelection(state, CONFIG); // temporária da tela Escala; padrão fica em state.settings
 
 function loadState() {
   try {
@@ -341,7 +359,8 @@ function updateTodayButton() {
   btn.title = isCurrentMonth ? "Você já está no mês atual" : "Voltar para o dia atual";
 }
 async function renderCalendar() {
-  const tip = $("#tip").value;
+  const tip = sessionSelection.tipologia;
+  updateHeaderSelection();
   const { y, m } = viewMonth;
   updateTodayButton();
   const monthTitle = $("#month-title");
@@ -417,7 +436,25 @@ function confirmModal(title, text, confirmLabel, onConfirm, danger, onCancel) {
 /* ---------- Adquirir / utilizar ---------- */
 function postoAtual() {
   if (!CONFIG.equipe) return null;
-  return (state.postos || []).find(q => q.id === state.settings.posto) || null;
+  return (state.postos || []).find(q => q.id === sessionSelection.posto) || null;
+}
+function updateHeaderSelection() {
+  const el = $("#header-subtitle");
+  if (el) el.textContent = headerSelectionLabel(state, CONFIG, sessionSelection);
+}
+function renderEscalaPosto() {
+  const sel = $("#posto-escala");
+  if (!sel) return;
+  const postos = sortedPostos(state);
+  sel.innerHTML = postos.length
+    ? `<option value="">Selecione o posto...</option>` +
+      postos.map(q => `<option value="${esc(q.id)}">${esc(q.name)}</option>`).join("")
+    : `<option value="">Nenhum posto cadastrado</option>`;
+  if (sessionSelection.posto && !postos.some(q => q.id === sessionSelection.posto))
+    sessionSelection.posto = null;
+  sel.value = sessionSelection.posto || "";
+  sel.disabled = !postos.length;
+  updateHeaderSelection();
 }
 function agentLabel(m2) {
   return m2.matricula ? `${m2.name} · matrícula ${m2.matricula}` : m2.name;
@@ -851,6 +888,7 @@ function renderPostos() {
   $("#posto-empty").classList.toggle("hidden", postos.length > 0);
   document.querySelectorAll("[data-posto-open]").forEach(btn =>
     btn.onclick = () => openPostoModal(btn.dataset.postoOpen));
+  renderEscalaPosto();
 }
 function openPostoCreateModal() {
   openModal("Incluir posto ou inspetoria", `
@@ -870,6 +908,7 @@ function openPostoCreateModal() {
     const posto = { id: "posto-" + uid(), name };
     state.postos.push(posto);
     if (!state.settings.posto) state.settings.posto = posto.id;
+    if (!sessionSelection.posto) sessionSelection.posto = posto.id;
     saveState(); renderPostos();
     toast(`Posto ${name} criado.`);
     openPostoModal(posto.id);
@@ -912,6 +951,7 @@ function openPostoModal(postoId) {
       "Tem certeza que quer excluir esse posto de trabalho?",
       "Excluir", () => {
         const eraEscolhido = state.settings.posto === posto.id;
+        if (sessionSelection.posto === posto.id) sessionSelection.posto = null;
         deletePosto(state, posto.id);
         saveState(); renderPostos();
         toast(eraEscolhido
@@ -1003,13 +1043,14 @@ async function importBackup(file) {
   confirmModal("Importar backup",
     `Backup de ${data.exportedAt ? fmtDate(data.exportedAt.slice(0, 10)) : "data desconhecida"} com ${credits} crédito(s) e ${uses} utilização(ões)${extras.length ? ", " + extras.join(", ") : ""}. Ele substituirá os dados atuais deste aparelho. Continuar?`,
     "Substituir dados", () => {
-      state = r.state; saveState(); applySettings(); renderConfig(); toast("Backup importado.");
+      state = r.state; sessionSelection = defaultSelection(state, CONFIG); saveState(); applySettings(); renderConfig(); toast("Backup importado.");
     }, true);
 }
 function applySettings() {
   document.documentElement.classList.toggle("font-grande", state.settings.fontSize === "grande");
-  const tip = state.settings.tipologia || CONFIG.tipologias[0].value;
-  $("#tip").value = tip; $("#default-tip").value = tip;
+  $("#default-tip").value = state.settings.tipologia || CONFIG.tipologias[0].value;
+  $("#tip").value = sessionSelection.tipologia;
+  renderEscalaPosto();
 }
 
 /* ---------- Tela acesa (Wake Lock) ---------- */
@@ -1044,7 +1085,10 @@ function init() {
   applySettings(); saveState();
   document.querySelectorAll("[data-go]").forEach(b => b.onclick = () => showView(b.dataset.go));
   $("#btn-settings").onclick = () => showView("config");
-  $("#tip").onchange = e => { state.settings.tipologia = e.target.value; saveState(); renderCalendar(); };
+  $("#tip").onchange = e => { sessionSelection.tipologia = e.target.value; renderCalendar(); };
+  if (CONFIG.equipe) $("#posto-escala").onchange = e => {
+    sessionSelection.posto = e.target.value || null; updateHeaderSelection(); renderCalendar();
+  };
   $("#date-input").onchange = e => {
     const p = parseDateStr(e.target.value); if (!p) return;
     viewMonth = { y: p.y, m: p.m }; renderCalendar();
@@ -1070,15 +1114,15 @@ function init() {
   $("#modal-close").onclick = closeModal;
   $("#modal").addEventListener("click", e => { if (e.target.id === "modal") closeModal(); });
   document.addEventListener("keydown", e => { if (e.key === "Escape") closeModal(); });
-  $("#default-tip").onchange = e => { state.settings.tipologia = e.target.value; saveState(); applySettings(); toast("Tipologia padrão salva."); };
+  $("#default-tip").onchange = e => { state.settings.tipologia = e.target.value; saveState(); toast("Tipologia padrão salva. Vale ao abrir o aplicativo."); };
   $("#btn-vacation-add").onclick = () => openVacationModal(null);
   $("#obs-search").oninput = renderObservations;
   $("#obs-close").onclick = () => showView("menu");
   if (CONFIG.equipe) {
     $("#default-posto").onchange = e => {
       state.settings.posto = e.target.value || null; saveState(); renderPostos();
-      const posto = postoAtual();
-      toast(posto ? `Seu posto de trabalho: ${posto.name}.` : "Posto de trabalho limpo.");
+      const posto = (state.postos || []).find(q => q.id === state.settings.posto) || null;
+      toast(posto ? `Seu posto padrão: ${posto.name}. Vale ao abrir o aplicativo.` : "Posto padrão limpo.");
     };
     $("#btn-posto-add").onclick = openPostoCreateModal;
   }

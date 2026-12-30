@@ -16,7 +16,7 @@
 <div class="wrapper">
   <header class="app-header">
     <img src="simbolo-cso.svg" class="logo" alt="Símbolo do CSO">
-    <div class="header-title"><strong id="area-title"></strong><span id="header-subtitle">Escala e saldo de folgas</span></div>
+    <div class="header-title"><strong id="area-title"></strong><span id="header-subtitle">Tipologia 1</span></div>
     <button id="btn-settings" class="icon-btn" type="button" aria-label="Configurações" title="Configurações">⚙️</button>
   </header>
 
@@ -38,10 +38,13 @@
         <h1>Escala</h1><span></span>
       </div>
       <div class="consulta">
+        <label for="posto-escala">Posto de trabalho
+          <select id="posto-escala"></select>
+        </label>
         <label for="tip">Tipologia
           <select id="tip"></select>
         </label>
-        <label for="date-input">Ir para
+        <label class="consulta-date" for="date-input">Ir para
           <input type="date" id="date-input">
         </label>
       </div>
@@ -163,7 +166,7 @@
             <p>Folga, feriado, ponto facultativo e abono podem ser utilizados de forma integral (1) ou pela metade (0,5). <strong>TRE é sempre inteiro</strong>, no cadastro e na utilização.</p>
             <p>Abonos não são concedidos automaticamente: cadastre a quantidade real recebida no ano. Em dezembro o aplicativo avisa se houver abono perto de vencer.</p>
             <p>Toque em um dia para escrever uma <strong>observação</strong> daquele dia: dia com observação ganha um pontinho laranja no calendário. Cadastre suas <strong>férias</strong> no botão FÉRIAS da tela principal, por período aquisitivo e em até dois períodos: os dias ficam dentro de uma caixa amarela, sem apagar a cor de trabalho/folga. No botão OBSERVAÇÕES você lê todas as observações em ordem cronológica.</p>
-            <p>Os <strong>numerozinhos</strong> no dia mostram quais tipologias trabalham; tocando no dia, o modal mostra o símbolo do CSO, o seu posto de trabalho e a equipe daquele dia. Cadastre os postos em Configurações, no botão <strong>Incluir posto ou inspetoria</strong> — pode ser inspetoria, CFTV ou outro setor — e dentro de cada posto inclua os agentes por tipologia, com nome e matrícula.</p>
+            <p>Os <strong>numerozinhos</strong> no dia mostram quais tipologias trabalham; tocando no dia, o modal mostra o símbolo do CSO, o seu posto de trabalho e a equipe daquele dia. Cadastre os postos em Configurações, no botão <strong>Incluir posto ou inspetoria</strong> — pode ser inspetoria, CFTV ou outro setor — e dentro de cada posto inclua os agentes por tipologia, com nome e matrícula. Na tela Escala você alterna posto e tipologia rapidamente para consultar; o padrão que vale ao abrir o aplicativo é o das Configurações.</p>
             <p>A tela fica acesa enquanto o aplicativo estiver aberto, a partir do primeiro toque.</p>
             <p>Para corrigir um lançamento, apague somente ele no extrato e cadastre novamente.</p>
           </div>
