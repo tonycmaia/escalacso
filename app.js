@@ -1,6 +1,6 @@
 "use strict";
 /* Base comum dos sistemas de escala. A configuração de cada área fica em config.js. */
-const APP_VERSION = "2.1.3";
+const APP_VERSION = "2.1.4";
 const CREDIT_TYPES = ["Folga", "Feriado", "Ponto Facultativo", "Abono", "TRE"];
 const HALF_TYPES = ["Folga", "Feriado", "Ponto Facultativo", "Abono"];
 
@@ -141,6 +141,15 @@ function teamOnDay(state, config, postoId, ds) {
 function sortedPostos(state) {
   return [...(state.postos || [])].sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
 }
+/* Exclui o posto e seus agentes; se era o posto escolhido, limpa a escolha. */
+function deletePosto(state, postoId) {
+  const before = (state.postos || []).length;
+  state.postos = (state.postos || []).filter(q => q.id !== postoId);
+  if (state.postos.length === before) return false;
+  state.team = (state.team || []).filter(t => t.posto !== postoId);
+  if (state.settings && state.settings.posto === postoId) state.settings.posto = null;
+  return true;
+}
 function usedAmount(state, creditId) {
   return state.entries.filter(e => e.kind === "use" && e.creditId === creditId)
     .reduce((s, e) => s + Number(e.amount || 0), 0);
@@ -254,7 +263,7 @@ function deleteEntry(state, id) {
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { APP_VERSION, statusForDate, diffDays, addDays, fmt, emptyState, normalizeState,
     normalizeVacation, vacationPeriodEnd, vacationDaysTotal, vacationOn, isAbonoPecuniarioPeriods,
-    workingTipologias, teamOnDay, sortedPostos, remaining, usedAmount,
+    workingTipologias, teamOnDay, sortedPostos, deletePosto, remaining, usedAmount,
     balances, abonoWarnings, validateBackup, migrateOld, deleteEntry, creditLabel };
 }
 
@@ -430,7 +439,7 @@ function openDayModal(ds) {
     </div>` : `
     <div class="day-team">
       <p class="team-line">Nenhum posto de trabalho escolhido. Cadastre o seu em
-      <strong>Configurações → Incluir inspetoria</strong> para ver a equipe do dia aqui.</p>
+      <strong>Configurações → Incluir posto ou inspetoria</strong> para ver a equipe do dia aqui.</p>
     </div>`) : "";
   const obsAtual = state.observations[ds] || "";
   openModal(fmtDate(ds), `
@@ -837,13 +846,13 @@ function renderPostos() {
     btn.onclick = () => openPostoModal(btn.dataset.postoOpen));
 }
 function openPostoCreateModal() {
-  openModal("Incluir inspetoria", `
+  openModal("Incluir posto ou inspetoria", `
     <p>Crie o posto de trabalho com o nome que você usa: pode ser uma inspetoria,
-    o CFTV ou outro setor. Depois é só incluir os agentes de cada tipologia.</p>
+    o CFTV ou outro setor. Você pode salvar o posto sem nenhum agente e incluir os agentes depois.</p>
     <label class="form-label" for="posto-name">Nome do posto</label>
     <input type="text" id="posto-name" autocomplete="off" placeholder="Ex.: CLI">
     <div class="modal-actions"><button type="button" class="btn-cancel" id="m-cancel">Cancelar</button>
-    <button type="button" class="primary-btn" id="save-posto">Salvar e incluir agentes</button></div>`);
+    <button type="button" class="primary-btn" id="save-posto">Salvar posto</button></div>`);
   $("#m-cancel").onclick = closeModal;
   $("#posto-name").focus();
   $("#save-posto").onclick = () => {
@@ -889,8 +898,23 @@ function openPostoModal(postoId) {
     <div class="modal-actions">
       <button type="button" class="btn-cancel" id="posto-close">Fechar</button>
       <button type="button" class="primary-btn" id="agent-add">+ Incluir agente</button>
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="btn-danger" id="posto-delete">Excluir posto de trabalho</button>
     </div>`);
   $("#posto-close").onclick = () => { closeModal(); renderPostos(); };
+  $("#posto-delete").onclick = () => {
+    confirmModal("Excluir posto de trabalho",
+      "Tem certeza que quer excluir esse posto de trabalho?",
+      "Excluir", () => {
+        const eraEscolhido = state.settings.posto === posto.id;
+        deletePosto(state, posto.id);
+        saveState(); renderPostos();
+        toast(eraEscolhido
+          ? `Posto ${posto.name} excluído. Escolha ou inclua outro posto em Configurações.`
+          : `Posto ${posto.name} excluído.`);
+      }, true, () => openPostoModal(posto.id));
+  };
   $("#agent-add").onclick = () => {
     const name = $("#agent-name").value.trim();
     if (!name) return toast("Informe o nome do agente.");

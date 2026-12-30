@@ -210,3 +210,26 @@ assert.strictEqual(sujo.team[0].matricula, "42");
 const badPostos = JSON.parse(JSON.stringify(postoBackup)); badPostos.state.postos = {};
 assert.strictEqual(app.validateBackup(badPostos, config.area).ok, false);
 console.log(`OK testes 2.1.3 ${config.area}: postos cadastráveis, matrícula, migração antiga, backup`);
+
+// 2.1.4: posto vazio válido e exclusão de posto
+let stVazio = app.emptyState(config.area);
+assert.deepStrictEqual(stVazio.postos, [], "app vem em branco, nenhum posto salvo");
+stVazio.postos.push({ id: "p-vazio", name: "CFTV" });
+stVazio.settings.posto = "p-vazio";
+const vazioNorm = app.normalizeState(JSON.parse(JSON.stringify(stVazio)), config.area);
+assert.strictEqual(vazioNorm.postos.length, 1, "posto sem agentes permanece");
+assert.strictEqual(vazioNorm.settings.posto, "p-vazio");
+const vazioBackup = { app: "escala", area: config.area, version: 2, state: JSON.parse(JSON.stringify(stVazio)) };
+assert.strictEqual(app.validateBackup(vazioBackup, config.area).state.postos.length, 1, "backup leva posto vazio");
+let stDel = app.emptyState(config.area);
+stDel.postos.push({ id: "p1", name: "CLI" }, { id: "p2", name: "CFTV" });
+stDel.settings.posto = "p1";
+stDel.team.push({ id: "a1", name: "Ana", matricula: "1", posto: "p1", tipologia: "1" },
+                { id: "a2", name: "Beto", matricula: "2", posto: "p2", tipologia: "2" });
+assert.strictEqual(app.deletePosto(stDel, "p1"), true);
+assert.deepStrictEqual(stDel.postos.map(q => q.id), ["p2"], "posto excluído sai da lista");
+assert.deepStrictEqual(stDel.team.map(t => t.name), ["Beto"], "agentes do posto excluído saem junto");
+assert.strictEqual(stDel.settings.posto, null, "escolha limpa ao excluir o posto escolhido");
+assert.strictEqual(app.deletePosto(stDel, "inexistente"), false);
+assert.strictEqual(stDel.postos.length, 1);
+console.log(`OK testes 2.1.4 ${config.area}: posto vazio válido, excluir posto limpa escolha e agentes`);
