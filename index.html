@@ -8,15 +8,15 @@
 <meta name="description" content="Escala e saldo de folgas dos agentes de segurança">
 <meta name="theme-color" content="#111111">
 <link rel="manifest" href="manifest.json">
-<link rel="icon" type="image/png" sizes="192x192" href="-352401712_1005867357243527_3584881947950458227_n.png">
-<link rel="apple-touch-icon" href="-352401712_1005867357243527_3584881947950458227_n.png">
+<link rel="icon" type="image/svg+xml" href="icone-cso.svg">
+<link rel="apple-touch-icon" href="icone-cso.svg">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div class="wrapper">
   <header class="app-header">
-    <img src="-352401712_1005867357243527_3584881947950458227_n.png" class="logo" alt="Logo">
-    <div class="header-title"><strong id="area-title"></strong><span id="header-subtitle">Escala e saldo de folgas</span></div>
+    <img src="simbolo-cso.svg" class="logo" alt="Símbolo do CSO">
+    <div class="header-title"><strong id="area-title"></strong><span id="header-subtitle">Tipologia 1</span></div>
     <button id="btn-settings" class="icon-btn" type="button" aria-label="Configurações" title="Configurações">⚙️</button>
   </header>
 
@@ -25,6 +25,8 @@
       <nav class="menu" aria-label="Menu principal">
         <button class="menu-btn" type="button" data-go="escala">ESCALA</button>
         <button class="menu-btn" type="button" data-go="saldo">SALDO DE FOLGAS</button>
+        <button class="menu-btn" type="button" data-go="ferias">FÉRIAS</button>
+        <button class="menu-btn" type="button" data-go="observacoes">OBSERVAÇÕES</button>
         <button class="menu-btn secondary" type="button" data-go="config">CONFIGURAÇÕES</button>
       </nav>
       <p class="hint">Dados salvos somente neste aparelho, sem conta.</p>
@@ -36,10 +38,13 @@
         <h1>Escala</h1><span></span>
       </div>
       <div class="consulta">
+        <label for="posto-escala">Posto de trabalho
+          <select id="posto-escala"></select>
+        </label>
         <label for="tip">Tipologia
           <select id="tip"></select>
         </label>
-        <label for="date-input">Ir para
+        <label class="consulta-date" for="date-input">Ir para
           <input type="date" id="date-input">
         </label>
       </div>
@@ -55,9 +60,12 @@
         <span><i class="sw work"></i>Trabalha</span>
         <span><i class="sw off"></i>Folga</span>
         <span><i class="dot"></i>Feriado</span>
+        <span><i class="dot obs"></i>Observação</span>
+        <span><i class="sw vacation-sw"></i>Férias</span>
+        <span><i class="team-nums-legend">2·3·5</i>Tipologias trabalhando</span>
         <span class="notranslate" translate="no"><i class="today-ring"></i>Hoje</span>
       </div>
-      <p class="hint">Toque em um dia para adquirir ou utilizar folga.</p>
+      <p class="hint">Toque em um dia para ver detalhes, observação, adquirir ou utilizar folga.</p>
     </section>
 
     <section id="view-saldo" class="view hidden">
@@ -78,6 +86,29 @@
       </div>
       <h2 class="section-title">Extrato</h2>
       <ul id="extrato" class="extrato-list notranslate" translate="no"></ul>
+    </section>
+
+    <section id="view-ferias" class="view hidden">
+      <div class="toolbar">
+        <button class="back-btn" type="button" data-go="menu">‹ Menu</button>
+        <h1>Férias</h1><span></span>
+      </div>
+      <button id="btn-vacation-add" class="primary-btn full" type="button">+ Adicionar férias</button>
+      <ul id="vacation-list" class="extrato-list notranslate" translate="no"></ul>
+    </section>
+
+    <section id="view-observacoes" class="view hidden">
+      <div class="toolbar">
+        <button class="back-btn" type="button" data-go="menu">‹ Menu</button>
+        <h1>Observações</h1><span></span>
+      </div>
+      <div class="obs-search-box">
+        <input type="search" id="obs-search" autocomplete="off" placeholder="Buscar nas observações..." aria-label="Buscar nas observações">
+      </div>
+      <ul id="obs-list" class="obs-list notranslate" translate="no"></ul>
+      <div class="obs-close-bottom">
+        <button id="obs-close" class="btn-cancel" type="button">Fechar</button>
+      </div>
     </section>
 
     <section id="view-config" class="view hidden">
@@ -106,7 +137,18 @@
           <input type="file" id="import-file" accept="application/json,.json" class="hidden" aria-label="Arquivo de backup">
         </div>
 
+        <div id="equipe-section" class="hidden">
+          <h2>Postos de trabalho e equipe</h2>
+          <p class="hint left">Cadastre os postos do seu jeito — inspetoria, CFTV ou outro setor — e, dentro de cada um, os agentes de cada tipologia, com nome e matrícula. No calendário, os numerozinhos mostram quais tipologias trabalham no dia; tocando no dia, aparece a equipe do seu posto.</p>
+          <button id="btn-posto-add" class="primary-btn full" type="button">+ Incluir posto ou inspetoria</button>
+          <p class="hint left" id="posto-empty">Nenhum posto cadastrado ainda. Toque em <strong>Incluir posto ou inspetoria</strong> para criar o primeiro, por exemplo CLI ou CFTV.</p>
+          <div id="posto-chips" class="posto-chips"></div>
+        </div>
+
         <h2>Preferências</h2>
+        <label class="setting-label hidden" id="posto-wrap" for="default-posto">Meu posto de trabalho
+          <select id="default-posto"></select>
+        </label>
         <label class="setting-label" for="default-tip">Minha tipologia padrão
           <select id="default-tip"></select>
         </label>
@@ -123,6 +165,9 @@
             <p>Toque em um dia do calendário para <strong>adquirir</strong> folga, feriado ou ponto facultativo, ou para <strong>utilizar</strong> um saldo escolhendo exatamente qual lançamento abater.</p>
             <p>Folga, feriado, ponto facultativo e abono podem ser utilizados de forma integral (1) ou pela metade (0,5). <strong>TRE é sempre inteiro</strong>, no cadastro e na utilização.</p>
             <p>Abonos não são concedidos automaticamente: cadastre a quantidade real recebida no ano. Em dezembro o aplicativo avisa se houver abono perto de vencer.</p>
+            <p>Toque em um dia para escrever uma <strong>observação</strong> daquele dia: dia com observação ganha um pontinho laranja no calendário. Cadastre suas <strong>férias</strong> no botão FÉRIAS da tela principal, por período aquisitivo e em até dois períodos: os dias ficam dentro de uma caixa amarela, sem apagar a cor de trabalho/folga. No botão OBSERVAÇÕES você lê todas as observações em ordem cronológica.</p>
+            <p>Os <strong>numerozinhos</strong> no dia mostram quais tipologias trabalham; tocando no dia, o modal mostra o símbolo do CSO, o seu posto de trabalho e a equipe daquele dia. Cadastre os postos em Configurações, no botão <strong>Incluir posto ou inspetoria</strong> — pode ser inspetoria, CFTV ou outro setor — e dentro de cada posto inclua os agentes por tipologia, com nome e matrícula. Na tela Escala você alterna posto e tipologia rapidamente para consultar; o padrão que vale ao abrir o aplicativo é o das Configurações.</p>
+            <p>A tela fica acesa enquanto o aplicativo estiver aberto, a partir do primeiro toque.</p>
             <p>Para corrigir um lançamento, apague somente ele no extrato e cadastre novamente.</p>
           </div>
         </details>
