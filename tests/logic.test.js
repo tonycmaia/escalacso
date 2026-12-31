@@ -76,11 +76,12 @@ const oldOk = app.validateBackup(oldBackup, config.area);
 assert.strictEqual(oldOk.ok, true, "backup antigo sem campos novos deve importar");
 assert.deepStrictEqual(oldOk.state.observations, {});
 assert.deepStrictEqual(oldOk.state.vacations, []);
-assert.deepStrictEqual(oldOk.state.team, []);
-assert.strictEqual(oldOk.state.settings.posto, null);
-assert.deepStrictEqual(oldOk.state.postos, []);
+assert.strictEqual(oldOk.state.postos.length, 12, "backup antigo sem a marca recebe os postos de fábrica");
+assert.strictEqual(oldOk.state.team.length, 151);
+assert.strictEqual(oldOk.state.postosSemeados, true);
+assert.strictEqual(oldOk.state.settings.posto, null, "semeadura não define posto padrão");
 
-let st2 = app.emptyState(config.area);
+let st2 = app.emptyState(config.area); st2.postosSemeados = true;
 st2.observations["2027-01-10"] = "Plantão trocado";
 st2.vacations.push({ id: "v1", aquisitivo: 2026, periods: [{ start: "2027-01-01", days: 10 }, { start: "2027-07-01", days: 10 }] });
 st2.team.push({ id: "m1", name: "Fulano", inspetoria: "CLI", tipologia: "1" });
@@ -110,7 +111,7 @@ const dirty = app.normalizeState({ version: 2, area: config.area, settings: {}, 
   team: [{ id: "a", name: "A", inspetoria: "CLI", tipologia: "2" }, { id: "b", name: "" }] }, config.area);
 assert.deepStrictEqual(Object.keys(dirty.observations), ["2027-01-01"]);
 assert.strictEqual(dirty.vacations.length, 2, "inválidas fora, antiga convertida, nova mantida");
-assert.strictEqual(dirty.team.length, 1);
+assert.strictEqual(dirty.team.filter(t => t.name === "A").length, 1);
 if (config.equipe) {
   const working = app.workingTipologias(config, "2026-12-24");
   assert.ok(working.includes("1"), "tipologia 1 trabalha em 24/12/2026");
@@ -163,8 +164,8 @@ assert.strictEqual(abonoOk.state.vacations[0].abonoPecuniario, true, "backup lev
 console.log(`OK testes 2.1.2 ${config.area}: abono pecuniário 10+10, campo no backup`);
 
 // 2.1.3: postos cadastráveis, matrícula, migração e backup
-let stPosto = app.emptyState(config.area);
-assert.deepStrictEqual(stPosto.postos, [], "nenhum posto vem pronto");
+let stPosto = app.emptyState(config.area); stPosto.postosSemeados = true;
+assert.deepStrictEqual(stPosto.postos, [], "estado cru nasce sem postos; a semeadura é na normalização");
 assert.strictEqual(stPosto.settings.posto, null);
 stPosto.postos.push({ id: "p-cftv", name: "CFTV" }, { id: "p-cli", name: "CLI" });
 stPosto.settings.posto = "p-cli";
@@ -185,12 +186,12 @@ if (config.equipe) {
   assert.deepStrictEqual(tip1.members.map(m => m.name), ["Ana", "Zeca"], "equipe do dia só do posto, alfabética");
 }
 // preferência antiga automática sem agentes NÃO cria posto
-const soPreferencia = app.normalizeState({ version: 2, area: config.area,
+const soPreferencia = app.normalizeState({ version: 2, area: config.area, postosSemeados: true,
   settings: { tipologia: "1", inspetoria: "CLI" }, entries: [], observations: {}, vacations: [], team: [] }, config.area);
 assert.deepStrictEqual(soPreferencia.postos, [], "CLI padrão antigo não vira posto sozinho");
 assert.strictEqual(soPreferencia.settings.posto, null);
 // várias inspetorias antigas com agentes viram postos, sem perder ninguém
-const legado = app.normalizeState({ version: 2, area: config.area,
+const legado = app.normalizeState({ version: 2, area: config.area, postosSemeados: true,
   settings: { inspetoria: "REI" }, entries: [], observations: {}, vacations: [],
   team: [{ id: "l1", name: "Um", inspetoria: "CLI", tipologia: "2" },
          { id: "l2", name: "Dois", inspetoria: "CFTV", tipologia: "3" },
@@ -199,7 +200,7 @@ assert.deepStrictEqual(app.sortedPostos(legado).map(q => q.name), ["CFTV", "CLI"
 assert.strictEqual(legado.team.length, 3);
 assert.strictEqual(legado.settings.posto, null, "REI sem agentes não vira posto nem preferência");
 // posto duplicado por caixa e agente órfão são limpos na normalização
-const sujo = app.normalizeState({ version: 2, area: config.area, settings: {}, entries: [],
+const sujo = app.normalizeState({ version: 2, area: config.area, postosSemeados: true, settings: {}, entries: [],
   observations: {}, vacations: [],
   postos: [{ id: "x1", name: "CLI" }, { id: "x2", name: "cli" }, { id: "x3", name: "  " }],
   team: [{ id: "o1", name: "Órfão", posto: "sumiu", tipologia: "1" },
@@ -212,8 +213,8 @@ assert.strictEqual(app.validateBackup(badPostos, config.area).ok, false);
 console.log(`OK testes 2.1.3 ${config.area}: postos cadastráveis, matrícula, migração antiga, backup`);
 
 // 2.1.4: posto vazio válido e exclusão de posto
-let stVazio = app.emptyState(config.area);
-assert.deepStrictEqual(stVazio.postos, [], "app vem em branco, nenhum posto salvo");
+let stVazio = app.emptyState(config.area); stVazio.postosSemeados = true;
+assert.deepStrictEqual(stVazio.postos, [], "quem já semeou e apagou tudo continua em branco");
 stVazio.postos.push({ id: "p-vazio", name: "CFTV" });
 stVazio.settings.posto = "p-vazio";
 const vazioNorm = app.normalizeState(JSON.parse(JSON.stringify(stVazio)), config.area);
@@ -320,3 +321,58 @@ console.log(`OK testes 2.2.1 ${config.area}: anti-loop de migração e troca de 
   assert.ok(src.includes("Matrícula ${esc(m2.matricula)}"), "matrícula continua visível no modal do posto");
 }
 console.log(`OK testes 2.2.2 ${config.area}: matrícula alfanumérica e fora do modal do dia`);
+
+// 2.3.0 postos de fábrica: semeadura única, sem duplicar, apagado não volta
+{
+  const novo = app.normalizeState(app.emptyState(config.area), config.area);
+  assert.strictEqual(novo.postos.length, 12, "instalação nova nasce com 12 postos");
+  assert.strictEqual(novo.team.length, 151, "151 agentes de fábrica");
+  assert.strictEqual(novo.postosSemeados, true);
+  assert.strictEqual(novo.settings.posto, null, "nenhum posto padrão definido");
+  const nomes = app.sortedPostos(novo).map(q => q.name);
+  assert.deepStrictEqual(nomes, ["CDI Manhã", "CDI Tarde", "CLI Manhã", "CLI Tarde",
+    "CTI Manhã", "CTI Tarde", "REI Manhã", "REI Tarde", "SAI Manhã", "SAI Tarde",
+    "SPI Manhã", "SPI Tarde"], "manhã e tarde são postos separados");
+  const cliManha = novo.postos.find(q => q.name === "CLI Manhã");
+  const tony = novo.team.find(t => t.name === "Tony");
+  assert.strictEqual(tony.posto, cliManha.id);
+  assert.strictEqual(tony.tipologia, "1");
+  assert.strictEqual(tony.matricula, "1950-X");
+  assert.ok(novo.team.every(t => ["1", "2", "3", "4", "5"].includes(t.tipologia)),
+    "só tipologias de 1 a 5 (5E fora)");
+  // Normalizar de novo não duplica
+  const deNovo = app.normalizeState(JSON.parse(JSON.stringify(novo)), config.area);
+  assert.strictEqual(deNovo.postos.length, 12, "não duplica posto");
+  assert.strictEqual(deNovo.team.length, 151, "não duplica agente");
+  // Posto de fábrica apagado não ressuscita; agente apagado também não
+  const cliTarde = deNovo.postos.find(q => q.name === "CLI Tarde");
+  assert.strictEqual(app.deletePosto(deNovo, cliTarde.id), true);
+  deNovo.team = deNovo.team.filter(t => t.name !== "Tony");
+  const reaberto = app.normalizeState(JSON.parse(JSON.stringify(deNovo)), config.area);
+  assert.strictEqual(reaberto.postos.length, 11, "posto apagado não volta");
+  assert.ok(!reaberto.postos.some(q => q.name === "CLI Tarde"));
+  assert.ok(!reaberto.team.some(t => t.name === "Tony"), "agente apagado não volta");
+  // Backup antigo sem a marca semeia uma vez, sem duplicar posto já existente
+  const antigo = { app: "escala", area: config.area, version: 2, state: {
+    version: 2, area: config.area, settings: { tipologia: "1", posto: "meu-cli" },
+    entries: [], observations: {}, vacations: [],
+    postos: [{ id: "meu-cli", name: "CLI Manhã" }],
+    team: [{ id: "eu", name: "Eu Mesmo", matricula: "1", posto: "meu-cli", tipologia: "1" }] } };
+  const importado = app.validateBackup(JSON.parse(JSON.stringify(antigo)), config.area);
+  assert.strictEqual(importado.ok, true);
+  assert.strictEqual(importado.state.postos.length, 12, "11 de fábrica + o CLI Manhã do usuário");
+  assert.strictEqual(importado.state.postos.filter(q => q.name === "CLI Manhã").length, 1,
+    "posto existente com mesmo nome não duplica");
+  assert.strictEqual(importado.state.settings.posto, "meu-cli", "preferência do usuário preservada");
+  assert.ok(importado.state.team.some(t => t.name === "Eu Mesmo"), "agente do usuário preservado");
+  assert.strictEqual(importado.state.team.length, 1 + 151 - 13,
+    "agentes de fábrica do posto já existente não entram por cima");
+  const reimportado = app.normalizeState(JSON.parse(JSON.stringify(importado.state)), config.area);
+  assert.strictEqual(reimportado.postos.length, 12, "segunda normalização não semeia de novo");
+  // Backup novo (com a marca) leva os postos como estão, inclusive apagados
+  const bk = { app: "escala", area: config.area, version: 2,
+    state: JSON.parse(JSON.stringify(reaberto)) };
+  const bkOk = app.validateBackup(bk, config.area);
+  assert.strictEqual(bkOk.state.postos.length, 11, "backup com a marca não ressuscita posto apagado");
+}
+console.log(`OK testes 2.3.0 ${config.area}: postos de fábrica, semeadura única, apagado não volta`);

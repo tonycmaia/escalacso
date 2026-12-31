@@ -1,6 +1,6 @@
 "use strict";
 /* Base comum dos sistemas de escala. A configuração de cada área fica em config.js. */
-const APP_VERSION = "2.2.2";
+const APP_VERSION = "2.3.0";
 const CREDIT_TYPES = ["Folga", "Feriado", "Ponto Facultativo", "Abono", "TRE"];
 const HALF_TYPES = ["Folga", "Feriado", "Ponto Facultativo", "Abono"];
 
@@ -26,14 +26,57 @@ function fmt(n) {
   return Number.isInteger(v) ? String(v) : v.toFixed(1).replace(".", ",");
 }
 function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 9); }
+/* Postos de fábrica da área (config.js), quando existem. No navegador o
+   config.js carrega antes e deixa ESCALA_CONFIG acessível; nos testes (Node)
+   o mesmo config é lido por require. Área sem factoryPostos não semeia nada. */
+const FACTORY_POSTOS = (() => {
+  try {
+    if (typeof ESCALA_CONFIG !== "undefined" && Array.isArray(ESCALA_CONFIG.factoryPostos))
+      return ESCALA_CONFIG.factoryPostos;
+  } catch (e) { /* sem config global */ }
+  try {
+    if (typeof require === "function") {
+      const cfg = require("./config.js");
+      if (cfg && Array.isArray(cfg.factoryPostos)) return cfg.factoryPostos;
+    }
+  } catch (e) { /* sem config local */ }
+  return [];
+})();
+function factorySlug(name) {
+  return String(name).normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+}
+/* Semeadura única dos postos de fábrica (2.3.0): acontece só quando o estado
+   ainda não tem a marca postosSemeados (instalação nova, dado antigo ou
+   backup antigo sem a marca). Posto já existente com o mesmo nome não é
+   duplicado nem recebe agentes por cima. Depois da marca, os postos são
+   comuns: apagar um posto de fábrica é definitivo, ele não ressuscita.
+   Não define posto padrão do usuário. */
+function seedFactoryPostos(st) {
+  if (!st || st.postosSemeados === true) return st;
+  const byName = new Map(st.postos.map(q => [q.name.toLocaleLowerCase("pt-BR"), q]));
+  for (const [name, agentes] of FACTORY_POSTOS) {
+    const key = String(name).toLocaleLowerCase("pt-BR");
+    if (byName.has(key)) continue;
+    const posto = { id: "posto-fabrica-" + factorySlug(name), name: String(name) };
+    st.postos.push(posto); byName.set(key, posto);
+    for (const [tipologia, nome, matricula] of agentes)
+      st.team.push({ id: "fabrica-" + factorySlug(name) + "-" + matricula,
+        name: nome, matricula: String(matricula), posto: posto.id,
+        tipologia: String(tipologia) });
+  }
+  st.postosSemeados = true;
+  return st;
+}
 function emptyState(area) {
   return { version: 2, area,
     settings: { tipologia: null, fontSize: "normal", lastBackup: null, posto: null },
-    entries: [], observations: {}, vacations: [], postos: [], team: [], updatedAt: 0 };
+    entries: [], observations: {}, vacations: [], postos: [], team: [],
+    postosSemeados: false, updatedAt: 0 };
 }
 /* Completa campos novos (2.1.0) em dados antigos/backup antigo, sem perder nada. */
 function normalizeState(st, area) {
-  if (!st || typeof st !== "object") return emptyState(area);
+  if (!st || typeof st !== "object") return seedFactoryPostos(emptyState(area));
   st.version = 2; st.area = area;
   st.updatedAt = Number(st.updatedAt) || 0;
   if (!st.settings || typeof st.settings !== "object") st.settings = {};
@@ -88,6 +131,7 @@ function normalizeState(st, area) {
     if (antigo) st.settings.posto = antigo.id;
   }
   delete st.settings.inspetoria;
+  seedFactoryPostos(st);
   return st;
 }
 /* Férias (2.1.1): { id, aquisitivo: ano, periods: [{ start, days }] } — até 2 períodos.
@@ -323,7 +367,7 @@ function shouldImportMigration(local, migrated) {
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { APP_VERSION, encodeMigration, decodeMigration, decodeMigrationPayload, isOldAddress, migrationDecision, shouldImportMigration, statusForDate, diffDays, addDays, fmt, emptyState, normalizeState,
+  module.exports = { APP_VERSION, encodeMigration, decodeMigration, decodeMigrationPayload, isOldAddress, migrationDecision, shouldImportMigration, statusForDate, diffDays, addDays, fmt, emptyState, normalizeState, seedFactoryPostos, FACTORY_POSTOS,
     normalizeVacation, vacationPeriodEnd, vacationDaysTotal, vacationOn, isAbonoPecuniarioPeriods,
     workingTipologias, teamOnDay, postoGroups, sortedPostos, deletePosto,
     defaultSelection, headerSelectionLabel, remaining, usedAmount,
@@ -372,7 +416,7 @@ function loadState() {
       if (Array.isArray(old) && old.length) st = migrateOld(old, CONFIG.area);
     } catch (e) { /* sem migração */ }
   }
-  return st;
+  return normalizeState(st, CONFIG.area); // instalação nova já nasce com os postos de fábrica
 }
 function saveState() { state.updatedAt = Date.now(); localStorage.setItem(CONFIG.storageKey, JSON.stringify(state)); }
 function toast(msg) {
