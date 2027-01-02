@@ -1,6 +1,6 @@
 "use strict";
 /* Base comum dos sistemas de escala. A configuração de cada área fica em config.js. */
-const APP_VERSION = "2.4.1";
+const APP_VERSION = "2.4.2";
 const CREDIT_TYPES = ["Folga", "Feriado", "Ponto Facultativo", "Abono", "TRE"];
 const HALF_TYPES = ["Folga", "Feriado", "Ponto Facultativo", "Abono"];
 
@@ -50,14 +50,30 @@ function factorySlug(name) {
    ainda não tem a marca postosSemeados (instalação nova, dado antigo ou
    backup antigo sem a marca). Posto já existente com o mesmo nome não é
    duplicado nem recebe agentes por cima. Depois da marca, os postos são
-   comuns: apagar um posto de fábrica é definitivo, ele não ressuscita.
-   Não define posto padrão do usuário. */
+   comuns: apagar um posto de fábrica é definitivo, ele não ressuscita —
+   a exclusão fica registrada em postosFabricaExcluidos (2.4.2).
+   Não define posto padrão do usuário.
+
+   Reparo único (2.4.2): estado com a marca mas ZERO postos e ZERO agentes,
+   sem nenhum registro de exclusão, é estado preso — a marca foi gravada sem
+   a semeadura ter acontecido (ex.: abrir o endereço de teste antes de o
+   efetivo padrão existir, ou app.js novo com config.js antigo em cache, sem
+   factoryPostos). Nesse caso semeia uma vez e marca postosFabricaReparados.
+   Quem apagar os postos depois do reparo tem a exclusão registrada, então
+   não ressuscita nunca mais. Quem tem qualquer posto próprio (apagou só os
+   de fábrica) não é tocado: o reparo exige zero postos no total. */
 function seedFactoryPostos(st) {
-  if (!st || st.postosSemeados === true) return st;
+  if (!st || !FACTORY_POSTOS.length) return st; // sem efetivo no config, não queima a marca
+  if (!Array.isArray(st.postosFabricaExcluidos)) st.postosFabricaExcluidos = [];
+  const excluidos = new Set(st.postosFabricaExcluidos
+    .map(n => String(n).toLocaleLowerCase("pt-BR")));
+  const preso = st.postosSemeados === true && st.postos.length === 0 &&
+    st.team.length === 0 && excluidos.size === 0 && st.postosFabricaReparados !== true;
+  if (st.postosSemeados === true && !preso) return st;
   const byName = new Map(st.postos.map(q => [q.name.toLocaleLowerCase("pt-BR"), q]));
   for (const [name, agentes] of FACTORY_POSTOS) {
     const key = String(name).toLocaleLowerCase("pt-BR");
-    if (byName.has(key)) continue;
+    if (byName.has(key) || excluidos.has(key)) continue;
     const posto = { id: "posto-fabrica-" + factorySlug(name), name: String(name) };
     st.postos.push(posto); byName.set(key, posto);
     for (const [tipologia, nome, matricula] of agentes)
@@ -66,13 +82,15 @@ function seedFactoryPostos(st) {
         tipologia: String(tipologia) });
   }
   st.postosSemeados = true;
+  if (preso) st.postosFabricaReparados = true;
   return st;
 }
 function emptyState(area) {
   return { version: 2, area,
     settings: { tipologia: null, fontSize: "normal", lastBackup: null, posto: null },
     entries: [], observations: {}, vacations: [], postos: [], team: [],
-    postosSemeados: false, distribuicao: { base: null, dias: {} }, updatedAt: 0 };
+    postosSemeados: false, postosFabricaExcluidos: [],
+    distribuicao: { base: null, dias: {} }, updatedAt: 0 };
 }
 /* Completa campos novos (2.1.0) em dados antigos/backup antigo, sem perder nada. */
 function normalizeState(st, area) {
@@ -140,6 +158,9 @@ function normalizeState(st, area) {
       (typeof st.distribuicao.base !== "object" || !st.distribuicao.base.equipes ||
        !st.distribuicao.base.rotacao))
     st.distribuicao.base = null;
+  if (!Array.isArray(st.postosFabricaExcluidos)) st.postosFabricaExcluidos = [];
+  st.postosFabricaExcluidos = st.postosFabricaExcluidos
+    .filter(n => typeof n === "string" && n.trim()).map(n => n.trim());
   seedFactoryPostos(st);
   return st;
 }
@@ -220,9 +241,16 @@ function headerSelectionLabel(state, config, selection) {
 }
 /* Exclui o posto e seus agentes; se era o posto escolhido, limpa a escolha. */
 function deletePosto(state, postoId) {
-  const before = (state.postos || []).length;
+  const alvo = (state.postos || []).find(q => q.id === postoId);
+  if (!alvo) return false;
   state.postos = (state.postos || []).filter(q => q.id !== postoId);
-  if (state.postos.length === before) return false;
+  /* Posto de fábrica apagado de propósito fica registrado (2.4.2): a
+     semeadura/reparo nunca o traz de volta. */
+  if (String(alvo.id).startsWith("posto-fabrica-")) {
+    if (!Array.isArray(state.postosFabricaExcluidos)) state.postosFabricaExcluidos = [];
+    if (!state.postosFabricaExcluidos.includes(alvo.name))
+      state.postosFabricaExcluidos.push(alvo.name);
+  }
   state.team = (state.team || []).filter(t => t.posto !== postoId);
   if (state.settings && state.settings.posto === postoId) state.settings.posto = null;
   return true;
