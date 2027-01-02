@@ -1,6 +1,6 @@
 "use strict";
 /* Base comum dos sistemas de escala. A configuração de cada área fica em config.js. */
-const APP_VERSION = "2.3.3";
+const APP_VERSION = "2.4.0";
 const CREDIT_TYPES = ["Folga", "Feriado", "Ponto Facultativo", "Abono", "TRE"];
 const HALF_TYPES = ["Folga", "Feriado", "Ponto Facultativo", "Abono"];
 
@@ -72,7 +72,7 @@ function emptyState(area) {
   return { version: 2, area,
     settings: { tipologia: null, fontSize: "normal", lastBackup: null, posto: null },
     entries: [], observations: {}, vacations: [], postos: [], team: [],
-    postosSemeados: false, updatedAt: 0 };
+    postosSemeados: false, distribuicao: { base: null, dias: {} }, updatedAt: 0 };
 }
 /* Completa campos novos (2.1.0) em dados antigos/backup antigo, sem perder nada. */
 function normalizeState(st, area) {
@@ -131,6 +131,15 @@ function normalizeState(st, area) {
     if (antigo) st.settings.posto = antigo.id;
   }
   delete st.settings.inspetoria;
+  /* Distribuição CLI (2.4.0): base do mês + ajustes por dia, locais. */
+  if (!st.distribuicao || typeof st.distribuicao !== "object" || Array.isArray(st.distribuicao))
+    st.distribuicao = { base: null, dias: {} };
+  if (!st.distribuicao.dias || typeof st.distribuicao.dias !== "object" || Array.isArray(st.distribuicao.dias))
+    st.distribuicao.dias = {};
+  if (st.distribuicao.base !== null &&
+      (typeof st.distribuicao.base !== "object" || !st.distribuicao.base.equipes ||
+       !st.distribuicao.base.rotacao))
+    st.distribuicao.base = null;
   seedFactoryPostos(st);
   return st;
 }
@@ -322,6 +331,9 @@ function validateBackup(data, area) {
     return { ok: false, error: "Backup com equipe inválida." };
   if (st.postos !== undefined && !Array.isArray(st.postos))
     return { ok: false, error: "Backup com postos de trabalho inválidos." };
+  if (st.distribuicao !== undefined &&
+      (typeof st.distribuicao !== "object" || st.distribuicao === null || Array.isArray(st.distribuicao)))
+    return { ok: false, error: "Backup com distribuição inválida." };
   return { ok: true, state: normalizeState(st, area) };
 }
 function migrateOld(old, area) {
@@ -636,6 +648,9 @@ function openDayModal(ds) {
     ${CONFIG.equipe ? `<p class="modal-insp">${posto ? esc(posto.name) + " · " : ""}${fmtDate(ds)}</p>` : ""}
     ${vac ? `<p class="day-vacation-line">🏖️ Férias (período aquisitivo ${vac.aquisitivo})</p>` : ""}
     ${teamHtml}
+    ${posto && /^CLI\b/i.test(posto.name) ? `<div class="day-actions dist-entry">
+      <button type="button" class="primary-btn" id="dist-open">Distribuição</button>
+    </div>` : ""}
     ${folgaStatusHtml(ds)}
     ${obsAtual ? `<p class="day-obs-text">📝 ${esc(obsAtual)}</p>` : ""}
     <div class="day-actions">
@@ -674,6 +689,8 @@ function openDayModal(ds) {
     openDayModal(ds);
   };
   $("#folga-open").onclick = () => openFolgaModal(ds);
+  const distBtn = $("#dist-open");
+  if (distBtn) distBtn.onclick = () => openDistribuicaoModal(ds);
 }
 function openFolgaModal(ds) {
   const warnings = abonoWarnings(state);
@@ -854,6 +871,419 @@ function openTreModal() {
     saveState(); closeModal(); renderSaldo(); toast(`${q} folga(s) TRE de ${y} adicionada(s).`);
   };
 }
+
+/* ---------- Distribuição CLI (2.4.0) ---------- */
+const DIST = window.CLI_DIST;
+function distBase() { return state.distribuicao && state.distribuicao.base; }
+function distAgents(posto) {
+  const base = distBase();
+  if (!base) return [];
+  const agentes = DIST.cliAllAgents(base);
+  /* Douglas: fixo no Centro (CLI Manhã), fora das equipes do documento. */
+  if (posto && /CLI\s*Manh/i.test(posto.name) &&
+      !agentes.some(a => /^douglas$/i.test(a.nome)))
+    agentes.push({ id: "fixo-douglas", nome: "Douglas", tipologia: "4",
+      equipe: 0, posicao: 2, fixoCentro: true });
+  return agentes;
+}
+function distDefaultEfetivo(base, ds, agentes) {
+  const mesmoMes = base.mesChave === ds.slice(0, 7);
+  return agentes.filter(a => mesmoMes && base.calendario[a.tipologia]
+    ? base.calendario[a.tipologia][Number(ds.slice(8, 10)) - 1] === true
+    : statusForDate(CONFIG, a.tipologia, ds) === "Trabalha").map(a => a.id);
+}
+function distDiaKey(ds, posto) { return ds + "|" + (posto ? posto.name : "CLI"); }
+function distGetDia(ds, posto) {
+  const base = distBase();
+  const agentes = distAgents(posto);
+  const key = distDiaKey(ds, posto);
+  let dia = state.distribuicao.dias[key];
+  if (!dia || !Array.isArray(dia.efetivo) || !dia.alocacao) {
+    const efetivo = distDefaultEfetivo(base, ds, agentes);
+    dia = { efetivo, ajustesManuais: false,
+      alocacao: DIST.cliAlocToIds(DIST.cliDistribute(base, ds, agentes, efetivo)) };
+    state.distribuicao.dias[key] = dia;
+    saveState();
+  }
+  return { dia, agentes, key };
+}
+function distRedistribute(ds, posto) {
+  const { dia, agentes } = distGetDia(ds, posto);
+  dia.alocacao = DIST.cliAlocToIds(
+    DIST.cliDistribute(distBase(), ds, agentes, dia.efetivo));
+  dia.ajustesManuais = false;
+  saveState();
+}
+function openDistribuicaoModal(ds) {
+  const posto = postoAtual();
+  const base = distBase();
+  if (!base) {
+    openModal("Distribuição — " + fmtDate(ds), `
+      <p>A distribuição do mês ainda não foi carregada.</p>
+      <p>Quem abastece o documento mensal é a pessoa autorizada, na
+      <strong>Área do responsável</strong>, no fim das Configurações.
+      Depois do carregamento, a distribuição aparece aqui para todo mundo.</p>
+      <div class="modal-actions">
+        <button type="button" class="btn-cancel" id="dist-back">‹ Voltar ao dia</button>
+        <button type="button" class="primary-btn" id="dist-area">Área do responsável</button>
+      </div>`, true);
+    $("#dist-back").onclick = () => openDayModal(ds);
+    $("#dist-area").onclick = () => { closeModal(); showView("config"); openAreaResponsavel(); };
+    return;
+  }
+  const { dia, agentes } = distGetDia(ds, posto);
+  const aloc = DIST.cliAlocFromIds(dia.alocacao, agentes);
+  const efetivo = new Set(dia.efetivo);
+  const chip = a => `
+    <span class="dist-chip" data-agent-chip="${esc(a.id)}" title="Arraste sobre outro nome para trocar de posição">
+      <span class="dist-chip-name">${esc(a.nome)}</span>
+      <button type="button" class="dist-x" data-dist-x="${esc(a.id)}"
+        aria-label="Excluir ${esc(a.nome)} da distribuição do dia" title="Excluir do dia">✕</button>
+    </span>`;
+  const estacoesHtml = DIST.CLI_ESTACOES.map(e => `
+    <div class="dist-station">
+      <h4>${esc(e.nome)} <span class="dist-count">${aloc[e.codigo].length}</span></h4>
+      <div class="dist-chips">${aloc[e.codigo].length
+        ? aloc[e.codigo].map(chip).join("")
+        : `<span class="dist-empty">sem agente</span>`}</div>
+    </div>`).join("");
+  const teamChip = a => `
+    <button type="button" class="dist-team-chip ${efetivo.has(a.id) ? "in" : "out"}"
+      data-dist-toggle="${esc(a.id)}"
+      aria-label="${esc(a.nome)} ${efetivo.has(a.id) ? "no efetivo do dia; toque para tirar" : "fora do dia; toque para incluir"}">
+      ${esc(a.nome)}</button>`;
+  const equipesHtml = [1, 2, 3, 4, 5, 6].map(n => `
+    <div class="dist-team"><h5>Equipe ${n}</h5>
+      <div class="dist-chips">${(base.equipes[String(n)] || []).map(teamChip).join("")}</div>
+    </div>`).join("");
+  const douglas = agentes.find(a => a.fixoCentro);
+  openModal("Distribuição — " + fmtDate(ds), `
+    <p class="hint left">${esc(base.titulo || "")}${base.uploadedBy
+      ? ` · carregado por ${esc(base.uploadedBy)}` : ""}</p>
+    ${base.mesChave && base.mesChave !== ds.slice(0, 7)
+      ? `<div class="warning">A base carregada é de outro mês (${esc(base.mesChave)}). Equipes e rotação são dela; o efetivo segue a tipologia do dia.</div>` : ""}
+    <div class="dist-stations">${estacoesHtml}</div>
+    <p class="hint left">Arraste um nome sobre outro para trocar de posição.
+    O ✕ tira o agente do dia. Abaixo, verdinho está no efetivo e
+    vermelhinho está fora: toque para incluir ou tirar, e a distribuição
+    se refaz na hora.</p>
+    ${douglas ? `<div class="dist-team dist-fixo"><h5>Fixo no Centro</h5>
+      <div class="dist-chips">${teamChip(douglas)}</div></div>` : ""}
+    <div class="dist-teams">${equipesHtml}</div>
+    <div class="modal-actions">
+      <button type="button" class="btn-cancel" id="dist-back">‹ Voltar ao dia</button>
+      <button type="button" class="btn-cancel" id="dist-reset">Refazer automática</button>
+    </div>`, true);
+  $("#dist-back").onclick = () => openDayModal(ds);
+  $("#dist-reset").onclick = () => {
+    const redo = () => { distRedistribute(ds, posto); openDistribuicaoModal(ds); };
+    if (dia.ajustesManuais)
+      confirmModal("Refazer distribuição",
+        "Isso desfaz os ajustes manuais deste dia (trocas de posição e exclusões). Continuar?",
+        "Refazer", redo, true, () => openDistribuicaoModal(ds));
+    else redo();
+  };
+  document.querySelectorAll("[data-dist-toggle]").forEach(btn =>
+    btn.onclick = () => {
+      const apply = () => {
+        const id = btn.dataset.distToggle;
+        dia.efetivo = efetivo.has(id)
+          ? dia.efetivo.filter(x => x !== id) : [...dia.efetivo, id];
+        saveState(); distRedistribute(ds, posto); openDistribuicaoModal(ds);
+      };
+      if (dia.ajustesManuais)
+        confirmModal("Redistribuir",
+          "Há ajustes manuais neste dia (trocas de posição/exclusões). Redistribuir desfaz esses ajustes. Continuar?",
+          "Redistribuir", apply, true, () => openDistribuicaoModal(ds));
+      else apply();
+    });
+  document.querySelectorAll("[data-dist-x]").forEach(btn =>
+    btn.onclick = ev => {
+      ev.stopPropagation();
+      const id = btn.dataset.distX;
+      dia.efetivo = dia.efetivo.filter(x => x !== id);
+      for (const codigo of Object.keys(dia.alocacao))
+        dia.alocacao[codigo] = dia.alocacao[codigo].filter(x => x !== id);
+      dia.ajustesManuais = true;
+      saveState(); openDistribuicaoModal(ds);
+    });
+  /* Arrastar nome sobre nome = permuta de posição exata (toque e mouse). */
+  document.querySelectorAll("[data-agent-chip]").forEach(el => {
+    el.addEventListener("pointerdown", ev => {
+      if (ev.target.closest("[data-dist-x]")) return;
+      const fromId = el.dataset.agentChip;
+      el.classList.add("dragging");
+      const move = e2 => {
+        const t = document.elementFromPoint(e2.clientX, e2.clientY);
+        const over = t && t.closest ? t.closest("[data-agent-chip]") : null;
+        document.querySelectorAll(".dist-chip.over").forEach(x =>
+          x.classList.toggle("over", x === over && over.dataset.agentChip !== fromId));
+      };
+      const up = e2 => {
+        document.removeEventListener("pointermove", move);
+        document.removeEventListener("pointerup", up);
+        el.classList.remove("dragging");
+        const t = document.elementFromPoint(e2.clientX, e2.clientY);
+        const over = t && t.closest ? t.closest("[data-agent-chip]") : null;
+        if (over && over.dataset.agentChip !== fromId) {
+          const alocAtual = DIST.cliAlocFromIds(dia.alocacao, agentes);
+          if (DIST.cliSwap(alocAtual, fromId, over.dataset.agentChip)) {
+            dia.alocacao = DIST.cliAlocToIds(alocAtual);
+            dia.ajustesManuais = true;
+            saveState(); toast("Posições trocadas.");
+          }
+        }
+        openDistribuicaoModal(ds);
+      };
+      document.addEventListener("pointermove", move);
+      document.addEventListener("pointerup", up);
+    });
+  });
+}
+/* Base central: busca ao abrir; cache local é a própria base salva. */
+async function fetchDistBaseCentral() {
+  try {
+    const r = await fetch("api/base", { headers: { "Accept": "application/json" } });
+    if (!r.ok) return;
+    const data = await r.json();
+    if (!data || !data.base || !data.base.equipes) return;
+    const atual = distBase();
+    if (!atual || String(data.uploadedAt || "") > String(atual.uploadedAt || "")) {
+      state.distribuicao.base = { ...data.base,
+        uploadedBy: data.uploadedBy || null, uploadedAt: data.uploadedAt || null };
+      saveState();
+    }
+  } catch (e) { /* sem backend/sem rede: usa a base guardada no aparelho */ }
+}
+
+/* ---------- Área do responsável ---------- */
+function distSession() {
+  try { return JSON.parse(sessionStorage.getItem("dist-session") || "null"); }
+  catch (e) { return null; }
+}
+function setDistSession(s) {
+  if (s) sessionStorage.setItem("dist-session", JSON.stringify(s));
+  else sessionStorage.removeItem("dist-session");
+}
+async function distApi(path, options) {
+  const s = distSession();
+  const r = await fetch("api/" + path, {
+    method: (options && options.method) || "GET",
+    headers: { "Content-Type": "application/json",
+      ...(s && s.token ? { "Authorization": "Bearer " + s.token } : {}),
+      ...((options && options.headers) || {}) },
+    body: options && options.body ? JSON.stringify(options.body) : undefined
+  });
+  let data = null;
+  try { data = await r.json(); } catch (e) { /* sem JSON */ }
+  if (!r.ok) throw new Error((data && data.error) ||
+    "Servidor da distribuição não respondeu. O backend pode ainda não estar ativado.");
+  return data;
+}
+let pendingDistBase = null;
+function openAreaResponsavel() {
+  const s = distSession();
+  if (!s) return openDistLogin();
+  if (s.mustChange) return openDistChangePassword(true);
+  const base = distBase();
+  openModal("Área do responsável", `
+    <p>Conectado como <strong>${esc(s.username)}</strong>${s.role === "admin" ? " (administrador)" : ""}.</p>
+    <h3 class="team-group-title">Documento do mês</h3>
+    <p class="hint left">${base
+      ? `Base atual: ${esc(base.titulo || "")}${base.uploadedBy ? " · carregado por " + esc(base.uploadedBy) : ""}`
+      : "Nenhuma base carregada ainda."}</p>
+    <label class="form-label" for="dist-file">Arquivo .docx das equipes</label>
+    <input type="file" id="dist-file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document">
+    <p class="hint left" id="dist-preview"></p>
+    <div class="modal-actions">
+      <button type="button" class="primary-btn" id="dist-send" disabled>Enviar para todos</button>
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="btn-cancel" id="dist-local" disabled>Usar só neste aparelho (teste)</button>
+    </div>
+    ${s.role === "admin" ? `
+    <h3 class="team-group-title">Autorizados</h3>
+    <div id="dist-users"><p class="hint left">Carregando...</p></div>
+    <label class="form-label" for="dist-new-user">Matrícula do autorizado (sem hífen)</label>
+    <input type="text" id="dist-new-user" autocomplete="off" autocapitalize="characters" placeholder="Ex.: 1234X">
+    <div class="modal-actions">
+      <button type="button" class="primary-btn" id="dist-add-user">Cadastrar autorizado</button>
+    </div>
+    <p class="hint left">A senha inicial é a própria matrícula, válida por 7 dias,
+    com troca obrigatória no primeiro acesso.</p>` : ""}
+    <div class="modal-actions">
+      <button type="button" class="btn-cancel" id="dist-change">Trocar minha senha</button>
+      <button type="button" class="btn-cancel" id="dist-logout">Sair</button>
+    </div>
+    <div class="modal-actions modal-close-bottom">
+      <button type="button" class="btn-cancel" id="dist-close">Fechar</button>
+    </div>`, true);
+  $("#dist-close").onclick = closeModal;
+  $("#dist-logout").onclick = () => { setDistSession(null); closeModal(); toast("Sessão encerrada."); };
+  $("#dist-change").onclick = () => openDistChangePassword(false);
+  $("#dist-file").onchange = async e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      const r = await DIST.cliParseDocxFile(file);
+      if (!r.ok) throw new Error(r.error);
+      pendingDistBase = r.base;
+      const total = DIST.cliAllAgents(r.base).length;
+      $("#dist-preview").textContent =
+        `Lido: ${r.base.titulo} · 6 equipes, ${total} agentes. Confira e envie.`;
+      $("#dist-send").disabled = false;
+      $("#dist-local").disabled = false;
+    } catch (err) {
+      pendingDistBase = null;
+      $("#dist-preview").textContent = "Não consegui ler: " + err.message;
+      $("#dist-send").disabled = true;
+      $("#dist-local").disabled = true;
+    }
+  };
+  $("#dist-send").onclick = async () => {
+    if (!pendingDistBase) return;
+    try {
+      const r = await distApi("base", { method: "POST", body: { base: pendingDistBase } });
+      state.distribuicao.base = { ...pendingDistBase,
+        uploadedBy: r.uploadedBy, uploadedAt: r.uploadedAt };
+      pendingDistBase = null; saveState();
+      toast("Documento enviado. Todos recebem a nova base.");
+      openAreaResponsavel();
+    } catch (err) { toast(err.message); }
+  };
+  $("#dist-local").onclick = () => {
+    if (!pendingDistBase) return;
+    state.distribuicao.base = { ...pendingDistBase,
+      uploadedBy: s.username + " (neste aparelho)", uploadedAt: new Date().toISOString() };
+    pendingDistBase = null; saveState();
+    toast("Base guardada só neste aparelho, para teste.");
+    openAreaResponsavel();
+  };
+  if (s.role === "admin") {
+    const renderUsers = async () => {
+      try {
+        const r = await distApi("users");
+        $("#dist-users").innerHTML = r.users.length ? `<ul class="extrato-list">` +
+          r.users.map(u => `<li class="extrato-item"><div class="item-info">
+            <strong>${esc(u.username)}</strong>
+            <span>${u.role === "admin" ? "administrador" :
+              u.mustChange ? "senha inicial pendente de troca" : "senha própria ativa"}</span></div>
+            ${u.role !== "admin" ? `
+            <button type="button" class="icon-action" data-user-reset="${esc(u.username)}" title="Gerar nova senha inicial">↺</button>
+            <button type="button" class="delete-btn" data-user-del="${esc(u.username)}" title="Remover acesso">🗑️</button>` : ""}
+            </li>`).join("") + `</ul>`
+          : `<p class="hint left">Nenhum autorizado cadastrado.</p>`;
+        document.querySelectorAll("[data-user-del]").forEach(b => b.onclick = async () => {
+          try { await distApi("users/" + encodeURIComponent(b.dataset.userDel), { method: "DELETE" });
+            toast("Acesso removido."); renderUsers(); }
+          catch (err) { toast(err.message); }
+        });
+        document.querySelectorAll("[data-user-reset]").forEach(b => b.onclick = async () => {
+          try { await distApi("users/" + encodeURIComponent(b.dataset.userReset) + "/reset", { method: "POST", body: {} });
+            toast("Nova senha inicial gerada: a própria matrícula, válida por 7 dias."); renderUsers(); }
+          catch (err) { toast(err.message); }
+        });
+      } catch (err) {
+        $("#dist-users").innerHTML = `<p class="hint left">${esc(err.message)}</p>`;
+      }
+    };
+    renderUsers();
+    $("#dist-add-user").onclick = async () => {
+      const username = $("#dist-new-user").value.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+      if (!username) return toast("Informe a matrícula sem hífen.");
+      try {
+        await distApi("users", { method: "POST", body: { username } });
+        toast(`Autorizado ${username} cadastrado. Senha inicial: a própria matrícula, por 7 dias.`);
+        $("#dist-new-user").value = ""; renderUsers();
+      } catch (err) { toast(err.message); }
+    };
+  }
+}
+function openDistLogin() {
+  openModal("Área do responsável", `
+    <p class="hint left">Somente para quem abastece o documento mensal da distribuição CLI.</p>
+    <label class="form-label" for="dist-user">Usuário (matrícula sem hífen)</label>
+    <input type="text" id="dist-user" autocomplete="username" autocapitalize="characters">
+    <label class="form-label" for="dist-pass">Senha</label>
+    <input type="password" id="dist-pass" autocomplete="current-password">
+    <div class="modal-actions">
+      <button type="button" class="btn-cancel" id="dist-close">Fechar</button>
+      <button type="button" class="primary-btn" id="dist-login">Entrar</button>
+    </div>
+    <p class="hint left"><button type="button" class="back-btn" id="dist-setup-link">
+      Primeiro acesso do administrador</button></p>
+    <div id="dist-setup" class="hidden">
+      <p class="hint left">Defina a senha do administrador geral (usuário 1950X)
+      usando o código de ativação recebido na implantação. Isso só funciona
+      uma vez, antes de qualquer outro cadastro.</p>
+      <label class="form-label" for="dist-setup-token">Código de ativação</label>
+      <input type="password" id="dist-setup-token" autocomplete="off">
+      <label class="form-label" for="dist-setup-pass">Nova senha do administrador</label>
+      <input type="password" id="dist-setup-pass" autocomplete="new-password">
+      <label class="form-label" for="dist-setup-pass2">Repita a nova senha</label>
+      <input type="password" id="dist-setup-pass2" autocomplete="new-password">
+      <div class="modal-actions">
+        <button type="button" class="primary-btn" id="dist-setup-btn">Criar senha do administrador</button>
+      </div>
+    </div>`, true);
+  $("#dist-close").onclick = closeModal;
+  $("#dist-setup-link").onclick = () => $("#dist-setup").classList.toggle("hidden");
+  $("#dist-login").onclick = async () => {
+    const username = $("#dist-user").value.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+    const password = $("#dist-pass").value;
+    if (!username || !password) return toast("Informe usuário e senha.");
+    try {
+      const r = await distApi("login", { method: "POST", body: { username, password } });
+      setDistSession({ token: r.token, username: r.username, role: r.role, mustChange: !!r.mustChange });
+      if (r.mustChange) openDistChangePassword(true);
+      else openAreaResponsavel();
+    } catch (err) { toast(err.message); }
+  };
+  $("#dist-setup-btn").onclick = async () => {
+    const token = $("#dist-setup-token").value.trim();
+    const p1 = $("#dist-setup-pass").value, p2 = $("#dist-setup-pass2").value;
+    if (!token || !p1) return toast("Informe o código de ativação e a nova senha.");
+    if (p1 !== p2) return toast("As senhas não conferem.");
+    if (p1.length < 8) return toast("Use uma senha com pelo menos 8 caracteres.");
+    try {
+      await distApi("setup-admin", { method: "POST",
+        headers: { "X-Setup-Token": token }, body: { password: p1 } });
+      toast("Senha do administrador criada. Entre com o usuário 1950X.");
+      openDistLogin();
+    } catch (err) { toast(err.message); }
+  };
+}
+function openDistChangePassword(obrigatoria) {
+  openModal("Trocar senha", `
+    ${obrigatoria ? `<p>Primeiro acesso: crie sua senha própria para continuar.</p>` : ""}
+    <label class="form-label" for="dist-cur-pass">Senha atual</label>
+    <input type="password" id="dist-cur-pass" autocomplete="current-password">
+    <label class="form-label" for="dist-new-pass">Nova senha</label>
+    <input type="password" id="dist-new-pass" autocomplete="new-password">
+    <label class="form-label" for="dist-new-pass2">Repita a nova senha</label>
+    <input type="password" id="dist-new-pass2" autocomplete="new-password">
+    <div class="modal-actions">
+      ${obrigatoria ? "" : `<button type="button" class="btn-cancel" id="dist-back-area">Voltar</button>`}
+      <button type="button" class="primary-btn" id="dist-save-pass">Salvar nova senha</button>
+    </div>`, true);
+  const back = $("#dist-back-area");
+  if (back) back.onclick = openAreaResponsavel;
+  $("#dist-save-pass").onclick = async () => {
+    const current = $("#dist-cur-pass").value;
+    const p1 = $("#dist-new-pass").value, p2 = $("#dist-new-pass2").value;
+    if (!current || !p1) return toast("Informe a senha atual e a nova.");
+    if (p1 !== p2) return toast("As senhas não conferem.");
+    if (p1.length < 8) return toast("Use uma senha com pelo menos 8 caracteres.");
+    try {
+      await distApi("change-password", { method: "POST",
+        body: { currentPassword: current, newPassword: p1 } });
+      const s = distSession(); s.mustChange = false; setDistSession(s);
+      toast("Senha trocada.");
+      openAreaResponsavel();
+    } catch (err) { toast(err.message); }
+  };
+}
+
 
 /* ---------- Configurações ---------- */
 function renderConfig() {
@@ -1270,6 +1700,9 @@ function init() {
   };
   $("#days").onclick = e => { const b = e.target.closest("[data-date]"); if (b) openDayModal(b.dataset.date); };
   $("#btn-abono").onclick = openAbonoModal;
+  const areaBtn = $("#btn-area-responsavel");
+  if (areaBtn) areaBtn.onclick = openAreaResponsavel;
+  fetchDistBaseCentral();
   $("#btn-extrato").onclick = openExtratoModal;
   $("#btn-tre").onclick = openTreModal;
   $("#modal-close").onclick = closeModal;

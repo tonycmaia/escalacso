@@ -1,5 +1,5 @@
-const CACHE = "escala-seguranca-v2.3.3";
-const ASSETS = ["./", "index.html", "config.js", "app.js", "style.css", "manifest.json",
+const CACHE = "escala-seguranca-v2.4.0";
+const ASSETS = ["./", "index.html", "config.js", "cli.js", "app.js", "style.css", "manifest.json",
   "qr.svg", "simbolo-cso.svg", "icone-cso.svg", "escala.html", "saldodefolgas.html", "configuracoes.html"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));
@@ -10,7 +10,8 @@ self.addEventListener("activate", e => {
     .then(() => self.clients.claim()));
 });
 self.addEventListener("fetch", e => {
-  if (e.request.method !== "GET" || new URL(e.request.url).origin !== location.origin) return;
+  const url = new URL(e.request.url);
+  if (e.request.method !== "GET" || url.origin !== location.origin || url.pathname.includes("/api/")) return;
   // Rede primeiro: nunca prender o usuário em versão antiga; cache é o plano offline.
   e.respondWith(fetch(e.request).then(resp => {
     const copy = resp.clone();

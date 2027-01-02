@@ -314,3 +314,28 @@ select,input[type=date],input[type=number],input[type=text],input[type=search]{m
 .section-title-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .extrato-btn{flex:none;background:#fff;color:var(--primary-dark);border:1.5px solid var(--primary);border-radius:20px;padding:5px 14px;font-size:.85rem;font-weight:700;cursor:pointer}
 .extrato-btn:active{background:var(--primary);color:#fff}
+
+/* Distribuição CLI (2.4.0) */
+.dist-entry{margin-bottom:12px}
+.dist-stations{display:flex;flex-direction:column;gap:10px;margin-bottom:12px}
+.dist-station{background:#f9f9f9;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.dist-station h4{font-size:.95rem;color:var(--primary-dark);margin-bottom:8px}
+.dist-count{background:var(--primary);color:#fff;border-radius:999px;padding:1px 8px;font-size:.8rem}
+.dist-chips{display:flex;flex-wrap:wrap;gap:8px}
+.dist-chip{display:inline-flex;align-items:center;gap:4px;background:#fff;border:1.5px solid var(--primary);border-radius:999px;padding:4px 6px 4px 12px;font-weight:600;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+.dist-chip.dragging{opacity:.55}
+.dist-chip.over{outline:3px solid #2dd0fd}
+.dist-x{border:0;background:#fdecea;color:#c0392b;border-radius:50%;width:28px;height:28px;font-size:.8rem;cursor:pointer;flex:none}
+.dist-empty{color:var(--muted);font-size:.88rem}
+.dist-teams{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
+.dist-team{background:#f9f9f9;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.dist-team h5{font-size:.88rem;color:var(--primary-dark);margin-bottom:8px}
+.dist-fixo{margin:10px 0}
+.dist-team-chip{border:0;border-radius:999px;padding:7px 12px;font-weight:700;font-size:.9rem;cursor:pointer;color:#fff}
+.dist-team-chip.in{background:#2f9e44}
+.dist-team-chip.out{background:#e74c3c;opacity:.75}
+.dist-team-chip:active{transform:scale(.96)}
+input[type=password]{min-height:44px;border:1px solid var(--line);border-radius:8px;padding:8px;background:#f9f9f9;font-size:1rem;color:var(--ink);width:100%}
+.modal-body input[type=file]{width:100%;padding:10px 0}
+button:disabled{opacity:.5;cursor:default}
+@media(max-width:380px){.dist-teams{grid-template-columns:1fr}}
