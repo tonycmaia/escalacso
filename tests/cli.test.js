@@ -20,16 +20,42 @@ const ef4 = cli.cliDefaultEfetivo(base, "2027-01-04"); // segunda
 assert.strictEqual(ef4.length, 7);
 assert.ok(ef4.includes("eq5-2-tony"));
 
-// Quantidades desejadas por prioridade
-assert.deepStrictEqual(cli.cliDesiredCounts(5),
-  { CEC: 3, CEN: 2, MET: 0, CEI: 0, CES: 0, GBA: 0 });
-assert.deepStrictEqual(cli.cliDesiredCounts(7),
-  { CEC: 3, CEN: 2, MET: 2, CEI: 0, CES: 0, GBA: 0 });
-assert.deepStrictEqual(cli.cliDesiredCounts(13),
-  { CEC: 3, CEN: 2, MET: 2, CEI: 2, CES: 2, GBA: 2 });
-assert.strictEqual(cli.cliDesiredCounts(14).CEC, 4, "sobra completa na ordem de prioridade");
-assert.deepStrictEqual(cli.cliDesiredCounts(2),
-  { CEC: 2, CEN: 0, MET: 0, CEI: 0, CES: 0, GBA: 0 });
+// Quantidades desejadas: CEC no mínimo 3 sempre; 4 = todos no CEC;
+// preenchimento completa 3 por estação na prioridade, ninguém sozinho;
+// 4 numa estação só quando todas as outras já têm 3 (ou manual).
+const esperados = {
+  1: [1,0,0,0,0,0], 2: [2,0,0,0,0,0], 3: [3,0,0,0,0,0],
+  4: [4,0,0,0,0,0], 5: [3,2,0,0,0,0], 6: [3,3,0,0,0,0],
+  7: [3,2,2,0,0,0], 8: [3,3,2,0,0,0], 9: [3,3,3,0,0,0],
+  10: [3,3,2,2,0,0], 11: [3,3,3,2,0,0], 12: [3,3,3,3,0,0],
+  13: [3,3,3,2,2,0], 14: [3,3,3,3,2,0], 15: [3,3,3,3,3,0],
+  16: [3,3,3,3,2,2], 17: [3,3,3,3,3,2], 18: [3,3,3,3,3,3],
+  19: [4,3,3,3,3,3], 20: [4,4,3,3,3,3], 24: [4,4,4,4,4,4]
+};
+for (const [total, counts] of Object.entries(esperados))
+  assert.deepStrictEqual(
+    cli.CLI_ESTACOES.map(e => cli.cliDesiredCounts(Number(total))[e.codigo]),
+    counts, `${total} agentes = ${counts.join("+")}`);
+for (let total = 1; total <= 24; total++) {
+  const counts = cli.cliDesiredCounts(total);
+  assert.strictEqual(Object.values(counts).reduce((x, y) => x + y, 0), total);
+  for (const [codigo, n] of Object.entries(counts)) {
+    if (total >= 3 && codigo === "CEC")
+      assert.ok(n >= 3, `${total} agentes: CEC com ${n}, mínimo 3`);
+    else if (!(total === 1 && codigo === "CEC"))
+      assert.notStrictEqual(n, 1, `${total} agentes: ${codigo} sozinho`);
+  }
+}
+// Ordem visual difere da prioridade, de propósito
+assert.deepStrictEqual(cli.CLI_ORDEM_VISUAL,
+  ["CEI", "CEN", "CEC", "GBA", "CES", "MET"]);
+assert.deepStrictEqual(cli.cliEstacoesVisuais().map(e => e.codigo),
+  ["CEI", "CEN", "CEC", "GBA", "CES", "MET"]);
+assert.deepStrictEqual(cli.cliEstacoesVisuais().map(e => e.nome),
+  ["Terminal Ceilândia", "Ceilândia Norte", "Ceilândia Centro",
+   "Guariroba", "Ceilândia Sul", "Metropolitano"]);
+assert.deepStrictEqual(cli.CLI_ESTACOES.map(e => e.codigo),
+  ["CEC", "CEN", "MET", "CEI", "CES", "GBA"], "prioridade ratificada");
 
 // Base sintética para os exemplos do Tony
 function synthBase() {
@@ -61,17 +87,28 @@ const seg = "2027-01-04"; // segunda-feira
   assert.deepStrictEqual(cli.CLI_ESTACOES.map(e => aloc[e.codigo].length),
     [3, 2, 2, 0, 0, 0]);
 }
-// Exemplo: 8 agentes com 3 no Metropolitano = o terceiro sobe para o Norte
+// Exemplo: 8 agentes = 3 Centro + 3 Norte + 2 Metropolitano;
+// o terceiro do Metropolitano sobe para o Norte e quem ficou
+// sozinho no Terminal completa o Norte (ninguém sozinho).
 {
   const agentes = [agent(1,1,"A"), agent(1,2,"B"), agent(1,3,"C"),
     agent(2,1,"D"),
     agent(3,1,"E"), agent(3,2,"F"), agent(3,3,"G"),
     agent(4,1,"H")];
   const aloc = cli.cliDistribute(synthBase(), seg, agentes, agentes.map(a => a.id));
-  assert.deepStrictEqual(aloc.CEN.map(a => a.nome), ["D", "G"],
-    "terceiro do Metropolitano completa o Norte");
+  assert.deepStrictEqual(aloc.CEC.map(a => a.nome), ["A", "B", "C"],
+    "CEC mantém os 3");
+  assert.deepStrictEqual(aloc.CEN.map(a => a.nome), ["D", "G", "H"],
+    "terceiro do Metropolitano e o do Terminal completam o Norte");
   assert.deepStrictEqual(aloc.MET.map(a => a.nome), ["E", "F"]);
-  assert.strictEqual(aloc.CEI.length, 1);
+  assert.strictEqual(aloc.CEI.length, 0);
+}
+// Exemplo: 4 agentes = todos no CEC
+{
+  const agentes = [agent(1,1,"A"), agent(2,1,"B"), agent(3,1,"C"), agent(4,1,"D")];
+  const aloc = cli.cliDistribute(synthBase(), seg, agentes, agentes.map(a => a.id));
+  assert.strictEqual(aloc.CEC.length, 4, "4 agentes: todos no CEC");
+  assert.strictEqual(aloc.CEN.length, 0);
 }
 // Ordem de saída: com 2 sai o primeiro; com 3 sai o terceiro
 assert.strictEqual(cli.cliLeavingIndex([agent(1,1,"A"), agent(1,2,"B")]), 0);
@@ -95,6 +132,42 @@ assert.strictEqual(cli.cliLeavingIndex(
   assert.deepStrictEqual(aloc.CEC.map(a => a.nome), ["A", "B", "E"]);
   assert.deepStrictEqual(aloc.CEN.map(a => a.nome), ["D", "C"]);
   assert.strictEqual(cli.cliSwap(aloc, "a-E", "a-E"), false);
+}
+// Distribuição nunca deixa estação com 1 (4, 6, 8, 10 agentes)
+for (const total of [4, 6, 8, 10]) {
+  const agentes = [];
+  for (let i = 0; i < total; i++)
+    agentes.push(agent((i % 6) + 1, Math.floor(i / 6) + 1, "A" + i));
+  const aloc = cli.cliDistribute(synthBase(), seg, agentes, agentes.map(a => a.id));
+  const counts = cli.CLI_ESTACOES.map(e => aloc[e.codigo].length);
+  assert.strictEqual(counts.reduce((x, y) => x + y, 0), total);
+  assert.ok(counts.every(n => n !== 1), `${total} agentes: ${counts}`);
+  assert.deepStrictEqual(counts,
+    cli.CLI_ESTACOES.map(e => cli.cliDesiredCounts(total)[e.codigo]));
+}
+// Douglas fora das equipes: entra por fora, segundo no CEC, sem duplicar
+{
+  const comDouglas = synthBase();
+  comDouglas.equipes["3"] = [agent(3, 1, "E"), agent(3, 2, "Douglas", { tipologia: "2" })];
+  comDouglas.equipes["1"] = [agent(1, 1, "A"), agent(1, 2, "B")];
+  const agentes = cli.cliAgentsComDouglas(comDouglas);
+  assert.strictEqual(agentes.filter(a => cli.cliIsDouglas(a)).length, 1,
+    "Douglas do documento não duplica");
+  const douglas = agentes.find(a => a.fixoCentro);
+  assert.strictEqual(douglas.equipe, 0);
+  assert.strictEqual(douglas.tipologia, "2", "tipologia vem do documento");
+  const semDouglas = cli.cliAgentsComDouglas(synthBase());
+  assert.strictEqual(semDouglas.find(a => a.fixoCentro).tipologia, "4",
+    "sem Douglas no documento, tipologia do cadastro");
+  // Segundo no CEC mesmo quando quem completa vem de outra estação
+  const lista = [agent(2, 1, "C"), agent(2, 2, "D"), douglas];
+  const aloc = cli.cliDistribute(synthBase(), seg, lista, lista.map(a => a.id));
+  assert.strictEqual(aloc.CEC[1].nome, "Douglas");
+  assert.strictEqual(aloc.CEC.length, 3);
+  // Excluído manualmente no dia: fora do efetivo, distribuição sem ele
+  const semEle = cli.cliDistribute(synthBase(), seg, lista, ["a-C", "a-D"]);
+  assert.ok(!Object.values(semEle).flat().some(a => a.fixoCentro));
+  assert.strictEqual(semEle.CEC.length, 2);
 }
 // XML do documento: tabelas extraídas sem DOM
 {

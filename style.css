@@ -315,11 +315,12 @@ select,input[type=date],input[type=number],input[type=text],input[type=search]{m
 .extrato-btn{flex:none;background:#fff;color:var(--primary-dark);border:1.5px solid var(--primary);border-radius:20px;padding:5px 14px;font-size:.85rem;font-weight:700;cursor:pointer}
 .extrato-btn:active{background:var(--primary);color:#fff}
 
-/* Distribuição CLI (2.4.0) */
+/* Distribuição CLI (2.4.1) */
 .dist-entry{margin-bottom:12px}
 .dist-stations{display:flex;flex-direction:column;gap:10px;margin-bottom:12px}
 .dist-station{background:#f9f9f9;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
-.dist-station h4{font-size:.95rem;color:var(--primary-dark);margin-bottom:8px}
+.dist-station h4{font-size:.95rem;color:var(--primary-dark);margin-bottom:8px;display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.dist-code{font-weight:800;letter-spacing:.05em;background:var(--primary-dark);color:#fff;border-radius:6px;padding:1px 8px;font-size:.9rem}
 .dist-count{background:var(--primary);color:#fff;border-radius:999px;padding:1px 8px;font-size:.8rem}
 .dist-chips{display:flex;flex-wrap:wrap;gap:8px}
 .dist-chip{display:inline-flex;align-items:center;gap:4px;background:#fff;border:1.5px solid var(--primary);border-radius:999px;padding:4px 6px 4px 12px;font-weight:600;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}

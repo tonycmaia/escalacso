@@ -1,6 +1,6 @@
 "use strict";
 /* Base comum dos sistemas de escala. A configuração de cada área fica em config.js. */
-const APP_VERSION = "2.4.0";
+const APP_VERSION = "2.4.1";
 const CREDIT_TYPES = ["Folga", "Feriado", "Ponto Facultativo", "Abono", "TRE"];
 const HALF_TYPES = ["Folga", "Feriado", "Ponto Facultativo", "Abono"];
 
@@ -131,7 +131,7 @@ function normalizeState(st, area) {
     if (antigo) st.settings.posto = antigo.id;
   }
   delete st.settings.inspetoria;
-  /* Distribuição CLI (2.4.0): base do mês + ajustes por dia, locais. */
+  /* Distribuição CLI (2.4.1): base do mês + ajustes por dia, locais. */
   if (!st.distribuicao || typeof st.distribuicao !== "object" || Array.isArray(st.distribuicao))
     st.distribuicao = { base: null, dias: {} };
   if (!st.distribuicao.dias || typeof st.distribuicao.dias !== "object" || Array.isArray(st.distribuicao.dias))
@@ -872,19 +872,18 @@ function openTreModal() {
   };
 }
 
-/* ---------- Distribuição CLI (2.4.0) ---------- */
+/* ---------- Distribuição CLI (2.4.1) ---------- */
 const DIST = window.CLI_DIST;
 function distBase() { return state.distribuicao && state.distribuicao.base; }
 function distAgents(posto) {
   const base = distBase();
   if (!base) return [];
-  const agentes = DIST.cliAllAgents(base);
-  /* Douglas: fixo no Centro (CLI Manhã), fora das equipes do documento. */
-  if (posto && /CLI\s*Manh/i.test(posto.name) &&
-      !agentes.some(a => /^douglas$/i.test(a.nome)))
-    agentes.push({ id: "fixo-douglas", nome: "Douglas", tipologia: "4",
-      equipe: 0, posicao: 2, fixoCentro: true });
-  return agentes;
+  /* Douglas: não consta nas equipes mensais; no CLI Manhã entra por
+     fora, fixo como segundo agente do CEC. Se o documento trouxer
+     Douglas numa equipe, sai da equipe e entra uma vez só. */
+  if (posto && /CLI\s*Manh/i.test(posto.name))
+    return DIST.cliAgentsComDouglas(base);
+  return DIST.cliAllAgents(base);
 }
 function distDefaultEfetivo(base, ds, agentes) {
   const mesmoMes = base.mesChave === ds.slice(0, 7);
@@ -900,9 +899,24 @@ function distGetDia(ds, posto) {
   let dia = state.distribuicao.dias[key];
   if (!dia || !Array.isArray(dia.efetivo) || !dia.alocacao) {
     const efetivo = distDefaultEfetivo(base, ds, agentes);
-    dia = { efetivo, ajustesManuais: false,
+    dia = { efetivo, ajustesManuais: false, regra: 2,
       alocacao: DIST.cliAlocToIds(DIST.cliDistribute(base, ds, agentes, efetivo)) };
     state.distribuicao.dias[key] = dia;
+    saveState();
+  } else if (dia.regra !== 2) {
+    /* Dia salvo antes da regra "ninguém sozinho" (2.4.1): troca o id
+       do Douglas de equipe pelo fixo e, sem ajustes manuais, refaz a
+       automática já com as quantidades novas. */
+    const idsAntigos = DIST.cliAllAgents(base)
+      .filter(a => DIST.cliIsDouglas(a)).map(a => a.id);
+    const troca = id => idsAntigos.includes(id) ? "fixo-douglas" : id;
+    dia.efetivo = [...new Set(dia.efetivo.map(troca))];
+    for (const codigo of Object.keys(dia.alocacao))
+      dia.alocacao[codigo] = [...new Set((dia.alocacao[codigo] || []).map(troca))];
+    if (!dia.ajustesManuais)
+      dia.alocacao = DIST.cliAlocToIds(
+        DIST.cliDistribute(base, ds, agentes, dia.efetivo));
+    dia.regra = 2;
     saveState();
   }
   return { dia, agentes, key };
@@ -940,9 +954,12 @@ function openDistribuicaoModal(ds) {
       <button type="button" class="dist-x" data-dist-x="${esc(a.id)}"
         aria-label="Excluir ${esc(a.nome)} da distribuição do dia" title="Excluir do dia">✕</button>
     </span>`;
-  const estacoesHtml = DIST.CLI_ESTACOES.map(e => `
+  /* Ordem visual: CEI, CEN, CEC, GBA, CES, MET (sigla em destaque);
+     a prioridade de preenchimento é outra: CEC, CEN, MET, CEI, CES, GBA. */
+  const estacoesHtml = DIST.cliEstacoesVisuais().map(e => `
     <div class="dist-station">
-      <h4>${esc(e.nome)} <span class="dist-count">${aloc[e.codigo].length}</span></h4>
+      <h4><span class="dist-code">${esc(e.codigo)}</span> ${esc(e.nome)}
+        <span class="dist-count">${aloc[e.codigo].length}</span></h4>
       <div class="dist-chips">${aloc[e.codigo].length
         ? aloc[e.codigo].map(chip).join("")
         : `<span class="dist-empty">sem agente</span>`}</div>
@@ -952,11 +969,12 @@ function openDistribuicaoModal(ds) {
       data-dist-toggle="${esc(a.id)}"
       aria-label="${esc(a.nome)} ${efetivo.has(a.id) ? "no efetivo do dia; toque para tirar" : "fora do dia; toque para incluir"}">
       ${esc(a.nome)}</button>`;
+  const douglas = agentes.find(a => a.fixoCentro);
   const equipesHtml = [1, 2, 3, 4, 5, 6].map(n => `
     <div class="dist-team"><h5>Equipe ${n}</h5>
-      <div class="dist-chips">${(base.equipes[String(n)] || []).map(teamChip).join("")}</div>
+      <div class="dist-chips">${(base.equipes[String(n)] || [])
+        .filter(a => !douglas || !DIST.cliIsDouglas(a)).map(teamChip).join("")}</div>
     </div>`).join("");
-  const douglas = agentes.find(a => a.fixoCentro);
   openModal("Distribuição — " + fmtDate(ds), `
     <p class="hint left">${esc(base.titulo || "")}${base.uploadedBy
       ? ` · carregado por ${esc(base.uploadedBy)}` : ""}</p>

@@ -1,5 +1,5 @@
 "use strict";
-/* Distribuição CLI (2.4.0): lógica pura — parser do documento mensal
+/* Distribuição CLI (2.4.1): lógica pura — parser do documento mensal
    (.docx) e algoritmo de distribuição por prioridade. Sem DOM aqui:
    a tela fica em app.js e os testes rodam em Node. */
 const CLI_ESTACOES = [
@@ -10,6 +10,12 @@ const CLI_ESTACOES = [
   { codigo: "CES", nome: "Ceilândia Sul", prioridade: 5, minimo: 2 },
   { codigo: "GBA", nome: "Guariroba", prioridade: 6, minimo: 2 }
 ];
+/* Ordem visual na tela (diferente da prioridade de preenchimento,
+   de propósito): CEI, CEN, CEC, GBA, CES, MET. */
+const CLI_ORDEM_VISUAL = ["CEI", "CEN", "CEC", "GBA", "CES", "MET"];
+function cliEstacoesVisuais() {
+  return CLI_ORDEM_VISUAL.map(c => CLI_ESTACOES.find(e => e.codigo === c));
+}
 const CLI_MESES = { JANEIRO:1, FEVEREIRO:2, MARCO:3, ABRIL:4, MAIO:5, JUNHO:6,
   JULHO:7, AGOSTO:8, SETEMBRO:9, OUTUBRO:10, NOVEMBRO:11, DEZEMBRO:12 };
 
@@ -194,6 +200,23 @@ function cliAllAgents(base) {
   for (let n = 1; n <= 6; n++) out.push(...(base.equipes[String(n)] || []));
   return out;
 }
+/* Douglas não consta nas equipes mensais: fica lotado automaticamente
+   como segundo agente do CEC nos dias em que trabalha (tipologia 4 no
+   cadastro do CLI Manhã). Se o documento trouxer Douglas numa equipe,
+   ele sai da equipe e entra uma vez só, como fixo, com a tipologia
+   do documento. */
+function cliIsDouglas(a) {
+  return /^douglas(\s|$)/i.test(String((a && a.nome) || "").trim());
+}
+function cliAgentsComDouglas(base) {
+  const todos = cliAllAgents(base);
+  const doDocumento = todos.find(cliIsDouglas);
+  const agentes = todos.filter(a => !cliIsDouglas(a));
+  agentes.push({ id: "fixo-douglas", nome: "Douglas",
+    tipologia: doDocumento ? doDocumento.tipologia : "4",
+    equipe: 0, posicao: 2, fixoCentro: true });
+  return agentes;
+}
 function cliWeekdayIndex(ds) { // Seg=0 .. Dom=6
   const [y, m, d] = String(ds).split("-").map(Number);
   return (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7;
@@ -209,21 +232,36 @@ function cliDefaultEfetivo(base, ds) {
     return true;
   }).map(a => a.id);
 }
-/* Quantidade desejada por estação para um total de agentes:
-   primeiro os mínimos por prioridade (3 Centro, 2 demais);
-   sobra completa na mesma ordem, uma volta de cada vez. */
+/* Quantidade desejada por estação para um total de agentes.
+   Regras (Tony, 2027-01-02): o CEC tem no mínimo 3 sempre; se
+   vierem 4, os 4 ficam todos no CEC. O preenchimento completa 3
+   por estação na ordem de prioridade CEC → CEN → MET → CEI → CES
+   → GBA, mantendo ninguém sozinho (estação ocupada fora o CEC tem
+   no mínimo 2): 5 = 3+2, 6 = 3+3, 7 = 3+2+2, 8 = 3+3+2,
+   9 = 3+3+3, 10 = 3+3+2+2, ... Uma estação só volta a ter 4
+   quando todas as outras já estiverem com 3 (18 = 3 em todas,
+   19 = CEC 4 e demais 3, depois completa 4 na prioridade, e
+   assim por diante), ou por ajuste manual. Efetivo 1 ou 2 é o
+   caso extremo: fica no CEC sem quebrar. */
 function cliDesiredCounts(total) {
   const desired = {};
+  for (const e of CLI_ESTACOES) desired[e.codigo] = 0;
+  if (total <= 4) { desired.CEC = Math.max(total, 0); return desired; }
+  /* Estações abertas na ordem de prioridade: abre a próxima só
+     quando dá para ocupá-la com pelo menos 2 sem tirar o terceiro
+     de quem já tem 3 (7 abre a 3ª, 10 a 4ª, 13 a 5ª, 16 a 6ª). */
+  const abertas = Math.min(CLI_ESTACOES.length, Math.floor((total + 2) / 3));
   let rest = total;
-  for (const e of CLI_ESTACOES) {
-    desired[e.codigo] = Math.min(e.minimo, Math.max(rest, 0));
-    rest -= desired[e.codigo];
+  for (let i = 0; i < abertas; i++) {
+    desired[CLI_ESTACOES[i].codigo] = CLI_ESTACOES[i].minimo;
+    rest -= CLI_ESTACOES[i].minimo;
   }
-  let i = 0;
-  while (rest > 0) {
-    desired[CLI_ESTACOES[i % CLI_ESTACOES.length].codigo]++;
-    rest--; i++;
-  }
+  /* Completa nível a nível (3, depois 4, ...), na prioridade. */
+  for (let nivel = 3; rest > 0; nivel++)
+    for (let i = 0; i < abertas && rest > 0; i++) {
+      const codigo = CLI_ESTACOES[i].codigo;
+      if (desired[codigo] < nivel) { desired[codigo]++; rest--; }
+    }
   return desired;
 }
 /* Quem sai de uma estação: com 3 ou mais sai o último (terceiro);
@@ -260,8 +298,11 @@ function cliDistribute(base, ds, agentes, efetivoIds) {
   const desired = cliDesiredCounts(presentes.length);
   for (const target of CLI_ESTACOES) {
     while (aloc[target.codigo].length < desired[target.codigo]) {
+      /* Doador é quem tem sobra sobre o desejado (ex.: o terceiro
+         de uma estação sobe para completar uma de prioridade maior,
+         e quem ficou sozinho numa estação fechada entra onde falta). */
       const donors = CLI_ESTACOES
-        .filter(e => e.prioridade > target.prioridade &&
+        .filter(e => e.codigo !== target.codigo &&
           aloc[e.codigo].length > desired[e.codigo] &&
           cliLeavingIndex(aloc[e.codigo]) >= 0);
       if (!donors.length) break;
@@ -273,6 +314,15 @@ function cliDistribute(base, ds, agentes, efetivoIds) {
       const idx = cliLeavingIndex(aloc[donor.codigo]);
       const [movido] = aloc[donor.codigo].splice(idx, 1);
       aloc[target.codigo].push(movido);
+    }
+  }
+  /* Douglas sempre segundo no CEC (se houver pelo menos 2 lá),
+     mesmo quando quem completou o CEC veio de outra estação. */
+  if (douglas && aloc.CEC.length >= 2) {
+    const i = aloc.CEC.indexOf(douglas);
+    if (i >= 0 && i !== 1) {
+      aloc.CEC.splice(i, 1);
+      aloc.CEC.splice(1, 0, douglas);
     }
   }
   return aloc;
@@ -305,9 +355,9 @@ function cliAlocFromIds(ids, agentes) {
   return out;
 }
 
-const CLI_DIST = { CLI_ESTACOES, cliTablesFromXml, cliParagraphsFromXml,
+const CLI_DIST = { CLI_ESTACOES, CLI_ORDEM_VISUAL, cliEstacoesVisuais, cliTablesFromXml, cliParagraphsFromXml,
   cliParseBase, cliParseDocxXml, cliReadDocxXml, cliParseDocxFile,
-  cliAllAgents, cliWeekdayIndex, cliDefaultEfetivo, cliDesiredCounts,
+  cliAllAgents, cliIsDouglas, cliAgentsComDouglas, cliWeekdayIndex, cliDefaultEfetivo, cliDesiredCounts,
   cliLeavingIndex, cliDistribute, cliSwap, cliAlocToIds, cliAlocFromIds };
 if (typeof window !== "undefined") window.CLI_DIST = CLI_DIST;
 if (typeof module !== "undefined" && module.exports) module.exports = CLI_DIST;
