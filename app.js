@@ -1,6 +1,6 @@
 "use strict";
 /* Base comum dos sistemas de escala. A configuração de cada área fica em config.js. */
-const APP_VERSION = "2.4.2";
+const APP_VERSION = "2.4.3";
 const CREDIT_TYPES = ["Folga", "Feriado", "Ponto Facultativo", "Abono", "TRE"];
 const HALF_TYPES = ["Folga", "Feriado", "Ponto Facultativo", "Abono"];
 
@@ -42,6 +42,23 @@ const FACTORY_POSTOS = (() => {
   } catch (e) { /* sem config local */ }
   return [];
 })();
+/* Regra de escopo da distribuição (cli.js, carregado antes no navegador;
+   nos testes, por require): somente CLI Manhã. Sem cli.js, desligada. */
+const CLI_DIST_PURE = (() => {
+  try {
+    if (typeof window !== "undefined" && window.CLI_DIST) return window.CLI_DIST;
+  } catch (e) { /* sem cli.js no navegador */ }
+  try {
+    if (typeof require === "function") return require("./cli.js");
+  } catch (e) { /* sem cli.js local */ }
+  return null;
+})();
+function isCliManhaPosto(posto) {
+  return !!(CLI_DIST_PURE && CLI_DIST_PURE.cliIsCliManhaPosto(posto));
+}
+function isCliManhaBase(base) {
+  return !!(CLI_DIST_PURE && CLI_DIST_PURE.cliBaseEhCliManha(base));
+}
 function factorySlug(name) {
   return String(name).normalize("NFD").replace(/[\u0300-\u036f]/g, "")
     .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -149,14 +166,20 @@ function normalizeState(st, area) {
     if (antigo) st.settings.posto = antigo.id;
   }
   delete st.settings.inspetoria;
-  /* Distribuição CLI (2.4.1): base do mês + ajustes por dia, locais. */
+  /* Distribuição CLI (2.4.1): base do mês + ajustes por dia, locais.
+     Somente CLI Manhã: base de outro turno (ex.: CLI Tarde, carregada
+     antes desta regra ou vinda de backup) não é aplicada, e ajustes de
+     dia de qualquer outro posto são descartados. */
   if (!st.distribuicao || typeof st.distribuicao !== "object" || Array.isArray(st.distribuicao))
     st.distribuicao = { base: null, dias: {} };
   if (!st.distribuicao.dias || typeof st.distribuicao.dias !== "object" || Array.isArray(st.distribuicao.dias))
     st.distribuicao.dias = {};
+  for (const key of Object.keys(st.distribuicao.dias))
+    if (!isCliManhaPosto(key.split("|").slice(1).join("|")))
+      delete st.distribuicao.dias[key];
   if (st.distribuicao.base !== null &&
       (typeof st.distribuicao.base !== "object" || !st.distribuicao.base.equipes ||
-       !st.distribuicao.base.rotacao))
+       !st.distribuicao.base.rotacao || !isCliManhaBase(st.distribuicao.base)))
     st.distribuicao.base = null;
   if (!Array.isArray(st.postosFabricaExcluidos)) st.postosFabricaExcluidos = [];
   st.postosFabricaExcluidos = st.postosFabricaExcluidos
@@ -440,7 +463,8 @@ if (typeof module !== "undefined" && module.exports) {
     normalizeVacation, vacationPeriodEnd, vacationDaysTotal, vacationOn, isAbonoPecuniarioPeriods,
     workingTipologias, teamOnDay, postoGroups, sortedPostos, deletePosto,
     defaultSelection, headerSelectionLabel, remaining, usedAmount,
-    balances, abonoWarnings, validateBackup, migrateOld, deleteEntry, creditLabel, extratoEntries, extratoCompletoEntries, creditOriginLabel };
+    balances, abonoWarnings, validateBackup, migrateOld, deleteEntry, creditLabel, extratoEntries, extratoCompletoEntries, creditOriginLabel,
+    isCliManhaPosto, isCliManhaBase };
 }
 
 if (typeof window !== "undefined") {
@@ -676,7 +700,7 @@ function openDayModal(ds) {
     ${CONFIG.equipe ? `<p class="modal-insp">${posto ? esc(posto.name) + " · " : ""}${fmtDate(ds)}</p>` : ""}
     ${vac ? `<p class="day-vacation-line">🏖️ Férias (período aquisitivo ${vac.aquisitivo})</p>` : ""}
     ${teamHtml}
-    ${posto && /^CLI\b/i.test(posto.name) ? `<div class="day-actions dist-entry">
+    ${isCliManhaPosto(posto) ? `<div class="day-actions dist-entry">
       <button type="button" class="primary-btn" id="dist-open">Distribuição</button>
     </div>` : ""}
     ${folgaStatusHtml(ds)}
@@ -909,9 +933,8 @@ function distAgents(posto) {
   /* Douglas: não consta nas equipes mensais; no CLI Manhã entra por
      fora, fixo como segundo agente do CEC. Se o documento trouxer
      Douglas numa equipe, sai da equipe e entra uma vez só. */
-  if (posto && /CLI\s*Manh/i.test(posto.name))
-    return DIST.cliAgentsComDouglas(base);
-  return DIST.cliAllAgents(base);
+  if (!isCliManhaPosto(posto)) return [];
+  return DIST.cliAgentsComDouglas(base);
 }
 function distDefaultEfetivo(base, ds, agentes) {
   const mesmoMes = base.mesChave === ds.slice(0, 7);
@@ -919,7 +942,7 @@ function distDefaultEfetivo(base, ds, agentes) {
     ? base.calendario[a.tipologia][Number(ds.slice(8, 10)) - 1] === true
     : statusForDate(CONFIG, a.tipologia, ds) === "Trabalha").map(a => a.id);
 }
-function distDiaKey(ds, posto) { return ds + "|" + (posto ? posto.name : "CLI"); }
+function distDiaKey(ds, posto) { return ds + "|" + (posto ? posto.name : "CLI Manhã"); }
 function distGetDia(ds, posto) {
   const base = distBase();
   const agentes = distAgents(posto);
@@ -958,6 +981,9 @@ function distRedistribute(ds, posto) {
 }
 function openDistribuicaoModal(ds) {
   const posto = postoAtual();
+  /* Somente CLI Manhã: em qualquer outro posto (incl. CLI Tarde) a
+     tela de distribuição não existe, nem por chamada direta. */
+  if (!isCliManhaPosto(posto)) return;
   const base = distBase();
   if (!base) {
     openModal("Distribuição — " + fmtDate(ds), `
@@ -1010,7 +1036,7 @@ function openDistribuicaoModal(ds) {
       ? `<div class="warning">A base carregada é de outro mês (${esc(base.mesChave)}). Equipes e rotação são dela; o efetivo segue a tipologia do dia.</div>` : ""}
     <div class="dist-stations">${estacoesHtml}</div>
     <p class="hint left">Arraste um nome sobre outro para trocar de posição.
-    O ✕ tira o agente do dia. Abaixo, verdinho está no efetivo e
+    O ✕ tira o agente do dia e refaz a distribuição na hora, só com os presentes. Abaixo, verdinho está no efetivo e
     vermelhinho está fora: toque para incluir ou tirar, e a distribuição
     se refaz na hora.</p>
     ${douglas ? `<div class="dist-team dist-fixo"><h5>Fixo no Centro</h5>
@@ -1047,11 +1073,21 @@ function openDistribuicaoModal(ds) {
     btn.onclick = ev => {
       ev.stopPropagation();
       const id = btn.dataset.distX;
-      dia.efetivo = dia.efetivo.filter(x => x !== id);
-      for (const codigo of Object.keys(dia.alocacao))
-        dia.alocacao[codigo] = dia.alocacao[codigo].filter(x => x !== id);
-      dia.ajustesManuais = true;
-      saveState(); openDistribuicaoModal(ds);
+      /* ✕ = não veio: sai do efetivo e a distribuição se refaz na
+         hora, só com os presentes (igual ao verdinho/vermelhinho). */
+      const apply = () => {
+        const r = DIST.cliExcludeAndRedistribute(
+          distBase(), ds, agentes, dia.efetivo, id);
+        dia.efetivo = r.efetivo;
+        dia.alocacao = DIST.cliAlocToIds(r.alocacao);
+        dia.ajustesManuais = false;
+        saveState(); openDistribuicaoModal(ds);
+      };
+      if (dia.ajustesManuais)
+        confirmModal("Redistribuir",
+          "Há ajustes manuais neste dia (trocas de posição). Excluir e redistribuir desfaz esses ajustes. Continuar?",
+          "Redistribuir", apply, true, () => openDistribuicaoModal(ds));
+      else apply();
     });
   /* Arrastar nome sobre nome = permuta de posição exata (toque e mouse). */
   document.querySelectorAll("[data-agent-chip]").forEach(el => {
@@ -1092,7 +1128,7 @@ async function fetchDistBaseCentral() {
     const r = await fetch("api/base", { headers: { "Accept": "application/json" } });
     if (!r.ok) return;
     const data = await r.json();
-    if (!data || !data.base || !data.base.equipes) return;
+    if (!data || !data.base || !data.base.equipes || !isCliManhaBase(data.base)) return;
     const atual = distBase();
     if (!atual || String(data.uploadedAt || "") > String(atual.uploadedAt || "")) {
       state.distribuicao.base = { ...data.base,
@@ -1187,7 +1223,8 @@ function openAreaResponsavel() {
     }
   };
   $("#dist-send").onclick = async () => {
-    if (!pendingDistBase) return;
+    if (!pendingDistBase || !isCliManhaBase(pendingDistBase))
+      return toast("Documento recusado: a distribuição é somente do CLI Manhã.");
     try {
       const r = await distApi("base", { method: "POST", body: { base: pendingDistBase } });
       state.distribuicao.base = { ...pendingDistBase,
@@ -1198,7 +1235,8 @@ function openAreaResponsavel() {
     } catch (err) { toast(err.message); }
   };
   $("#dist-local").onclick = () => {
-    if (!pendingDistBase) return;
+    if (!pendingDistBase || !isCliManhaBase(pendingDistBase))
+      return toast("Documento recusado: a distribuição é somente do CLI Manhã.");
     state.distribuicao.base = { ...pendingDistBase,
       uploadedBy: s.username + " (neste aparelho)", uploadedAt: new Date().toISOString() };
     pendingDistBase = null; saveState();
@@ -1247,7 +1285,7 @@ function openAreaResponsavel() {
 }
 function openDistLogin() {
   openModal("Área do responsável", `
-    <p class="hint left">Somente para quem abastece o documento mensal da distribuição CLI.</p>
+    <p class="hint left">Somente para quem abastece o documento mensal da distribuição do CLI Manhã.</p>
     <label class="form-label" for="dist-user">Usuário (matrícula sem hífen)</label>
     <input type="text" id="dist-user" autocomplete="username" autocapitalize="characters">
     <label class="form-label" for="dist-pass">Senha</label>

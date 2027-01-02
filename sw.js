@@ -1,4 +1,4 @@
-const CACHE = "escala-seguranca-v2.4.2";
+const CACHE = "escala-seguranca-v2.4.3";
 const ASSETS = ["./", "index.html", "config.js", "cli.js", "app.js", "style.css", "manifest.json",
   "qr.svg", "simbolo-cso.svg", "icone-cso.svg", "escala.html", "saldodefolgas.html", "configuracoes.html"];
 self.addEventListener("install", e => {

@@ -169,6 +169,119 @@ for (const total of [4, 6, 8, 10]) {
   assert.ok(!Object.values(semEle).flat().some(a => a.fixoCentro));
   assert.strictEqual(semEle.CEC.length, 2);
 }
+// ✕ na estação: excluir quem não veio refaz a distribuição na hora,
+// só com os presentes (2.4.3), sem esperar o "Refazer automática"
+{
+  const douglas = agent(0, 2, "Douglas", { fixoCentro: true, tipologia: "4" });
+  const agentes = [agent(1,1,"A"), agent(1,2,"B"), douglas,
+    agent(2,1,"C"), agent(2,2,"D"), agent(2,3,"E"),
+    agent(3,1,"F"), agent(3,2,"G")];
+  const efetivo = agentes.map(a => a.id);
+  const antes = cli.cliDistribute(synthBase(), seg, agentes, efetivo);
+  assert.deepStrictEqual(cli.CLI_ESTACOES.map(e => antes[e.codigo].length),
+    [3, 3, 2, 0, 0, 0], "8 agentes: CEC 3, CEN 3, MET 2");
+  // Exclui F (MET): sem redistribuir, G ficaria sozinho no MET;
+  // a exclusão já devolve a tabela refeita com os 7 presentes.
+  const r = cli.cliExcludeAndRedistribute(synthBase(), seg, agentes, efetivo, "a-F");
+  assert.ok(!r.efetivo.includes("a-F"), "excluído sai do efetivo");
+  assert.strictEqual(r.efetivo.length, 7);
+  assert.ok(!Object.values(r.alocacao).flat().some(a => a.id === "a-F"),
+    "excluído fora da tabela");
+  assert.deepStrictEqual(cli.CLI_ESTACOES.map(e => r.alocacao[e.codigo].length),
+    [3, 2, 2, 0, 0, 0], "7 presentes: CEC 3, CEN 2, MET 2, ninguém sozinho");
+  assert.deepStrictEqual(r.alocacao.CEC.map(a => a.nome), ["A", "Douglas", "B"],
+    "Douglas continua segundo no CEC");
+  assert.deepStrictEqual(r.alocacao.MET.map(a => a.nome), ["G", "E"],
+    "terceiro do CEN completa o MET na hora");
+  // Excluir o próprio Douglas pelo ✕: CEC continua com 3, sem ele
+  const semDouglas = cli.cliExcludeAndRedistribute(
+    synthBase(), seg, agentes, efetivo, douglas.id);
+  assert.ok(!Object.values(semDouglas.alocacao).flat().some(a => a.fixoCentro));
+  assert.strictEqual(semDouglas.alocacao.CEC.length, 3, "CEC mínimo 3 sem Douglas");
+  assert.deepStrictEqual(
+    cli.CLI_ESTACOES.map(e => semDouglas.alocacao[e.codigo].length),
+    [3, 2, 2, 0, 0, 0]);
+  // Ligação na tela: o botão ✕ chama a exclusão com redistribuição
+  const src = require("fs").readFileSync(
+    require("path").join(__dirname, "..", "app.js"), "utf8");
+  const xHandler = src.slice(src.indexOf("[data-dist-x]"));
+  assert.ok(xHandler.includes("cliExcludeAndRedistribute"),
+    "✕ na tela dispara a redistribuição imediata");
+  assert.ok(xHandler.includes("confirmModal"),
+    "✕ mantém o aviso antes de desfazer ajustes manuais");
+}
+
+// Somente CLI Manhã: no CLI Tarde (e em qualquer outro posto) não há
+// botão nem tela de distribuição, e documento/base do Tarde não entra.
+{
+  for (const nome of ["CLI Manhã", "cli manhã", "CLI  MANHA", " CLI Manhã "])
+    assert.strictEqual(cli.cliIsCliManhaPosto(nome), true, nome);
+  assert.strictEqual(cli.cliIsCliManhaPosto({ name: "CLI Manhã" }), true);
+  for (const nome of ["CLI Tarde", "CLI", "CTI Manhã", "CLI Manhã Extra",
+                      "Ceilândia Manhã", "", null, undefined])
+    assert.strictEqual(cli.cliIsCliManhaPosto(nome), false, String(nome));
+  assert.strictEqual(cli.cliIsCliManhaPosto({ name: "CLI Tarde" }), false);
+  assert.strictEqual(cli.cliIsCliManhaPosto(null), false);
+
+  // Documento do CLI Tarde é recusado na leitura, antes de virar base
+  const parasTarde = fixture.paras.map(t => t.replace(/MANHÃ/g, "TARDE"));
+  const tarde = cli.cliParseBase(fixture.tables, parasTarde);
+  assert.strictEqual(tarde.ok, false, "documento do CLI Tarde recusado");
+  assert.ok(/somente do CLI Manhã/.test(tarde.error), tarde.error);
+  // Documento sem turno identificado também não vira base
+  const parasSemTurno = fixture.paras.map(t => t.replace(/MANHÃ/g, ""));
+  assert.strictEqual(cli.cliParseBase(fixture.tables, parasSemTurno).ok, false,
+    "documento sem CLI Manhã no título recusado");
+  // Base: só a do CLI Manhã é aceita/aplicada
+  assert.strictEqual(cli.cliBaseEhCliManha(base), true);
+  assert.strictEqual(cli.cliBaseEhCliManha({ ...base, turno: "Tarde" }), false);
+  assert.strictEqual(cli.cliBaseEhCliManha(
+    { titulo: "CLI TARDE - JANEIRO DE 2027" }), false);
+  assert.strictEqual(cli.cliBaseEhCliManha(
+    { titulo: "CLI MANHÃ - JANEIRO DE 2027" }), true);
+  assert.strictEqual(cli.cliBaseEhCliManha(null), false);
+
+  // Ligação na tela: botão e abertura da tela exigem CLI Manhã;
+  // base central e envio também recusam outro turno.
+  const fs = require("fs"), path = require("path");
+  const src = fs.readFileSync(path.join(__dirname, "..", "app.js"), "utf8");
+  assert.ok(src.includes("${isCliManhaPosto(posto) ? `<div class=\"day-actions dist-entry\">"),
+    "botão Distribuição só com CLI Manhã selecionado");
+  assert.ok(!src.includes("/^CLI\\b/i.test(posto.name)"),
+    "botão não aparece para qualquer posto CLI (incl. Tarde)");
+  const openFn = src.slice(src.indexOf("function openDistribuicaoModal"));
+  assert.ok(openFn.slice(0, 400).includes("if (!isCliManhaPosto(posto)) return;"),
+    "tela de distribuição não abre fora do CLI Manhã");
+  assert.ok(src.includes("!isCliManhaBase(data.base)"),
+    "base central de outro turno não é aplicada");
+  assert.ok(src.includes("if (!isCliManhaPosto(posto)) return [];"),
+    "sem agentes de distribuição fora do CLI Manhã");
+  const backend = fs.readFileSync(
+    path.join(__dirname, "..", "functions", "api", "[[path]].js"), "utf8");
+  assert.ok(backend.includes("if (!baseEhCliManha(base))"),
+    "backend recusa base que não é do CLI Manhã");
+
+  // Estado guardado: base do CLI Tarde não é aplicada e ajuste de dia
+  // do CLI Tarde é descartado; o do CLI Manhã fica.
+  const app = require("../app.js");
+  const st = app.emptyState("seguranca");
+  st.postosSemeados = true;
+  st.distribuicao = {
+    base: { ...base, turno: "Tarde", titulo: "CLI TARDE - JANEIRO DE 2027" },
+    dias: {
+      "2027-01-04|CLI Tarde": { efetivo: [], alocacao: {} },
+      "2027-01-04|CLI Manhã": { efetivo: [], alocacao: {} },
+      "2027-01-04|CTI Manhã": { efetivo: [], alocacao: {} }
+    }
+  };
+  const norm = app.normalizeState(st, "seguranca");
+  assert.strictEqual(norm.distribuicao.base, null,
+    "base do CLI Tarde guardada não é aplicada");
+  assert.deepStrictEqual(Object.keys(norm.distribuicao.dias),
+    ["2027-01-04|CLI Manhã"], "só ajuste do CLI Manhã permanece");
+  assert.strictEqual(app.isCliManhaPosto({ name: "CLI Tarde" }), false);
+  assert.strictEqual(app.isCliManhaPosto({ name: "CLI Manhã" }), true);
+}
 // XML do documento: tabelas extraídas sem DOM
 {
   const xml = `<w:document><w:body><w:p><w:r><w:t>CLI MANHÃ - JANEIRO DE 2027</w:t></w:r></w:p>` +

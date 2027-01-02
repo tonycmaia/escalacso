@@ -73,6 +73,18 @@ async function authUser(request, kv) {
   if (!user) return null;
   return { username: session.username, role: user.role, mustChange: !!user.mustChange };
 }
+/* A distribuição é somente do CLI Manhã: base de outro turno
+   (ex.: CLI Tarde) não é aceita nem servida como distribuição. */
+function baseEhCliManha(base) {
+  if (!base || typeof base !== "object") return false;
+  const norm = v => String(v || "").normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "").toUpperCase();
+  const turno = norm(base.turno).trim();
+  if (turno) return turno === "MANHA";
+  const titulo = norm(base.titulo);
+  return /\bCLI\b/.test(titulo) && /\bMANHA\b/.test(titulo) &&
+    !/\bTARDE\b/.test(titulo);
+}
 function cleanUsername(u) {
   return String(u || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 }
@@ -92,7 +104,9 @@ export async function onRequest(context) {
   if (route === "base" && method === "GET") {
     const raw = await kv.get("base:current");
     if (!raw) return json({ base: null });
-    return json(JSON.parse(raw));
+    const record = JSON.parse(raw);
+    if (!baseEhCliManha(record && record.base)) return json({ base: null });
+    return json(record);
   }
 
   if (route === "setup-admin" && method === "POST") {
@@ -161,6 +175,8 @@ export async function onRequest(context) {
     if (!base || typeof base !== "object" || !base.equipes || !base.rotacao ||
         !base.calendario)
       return json({ error: "Base inválida." }, 400);
+    if (!baseEhCliManha(base))
+      return json({ error: "Documento recusado: a distribuição é somente do CLI Manhã." }, 400);
     const record = { base, uploadedBy: me.username,
       uploadedAt: new Date().toISOString() };
     await kv.put("base:current", JSON.stringify(record));

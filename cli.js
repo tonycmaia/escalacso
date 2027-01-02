@@ -19,6 +19,26 @@ function cliEstacoesVisuais() {
 const CLI_MESES = { JANEIRO:1, FEVEREIRO:2, MARCO:3, ABRIL:4, MAIO:5, JUNHO:6,
   JULHO:7, AGOSTO:8, SETEMBRO:9, OUTUBRO:10, NOVEMBRO:11, DEZEMBRO:12 };
 
+/* A distribuição é SOMENTE do CLI Manhã (Tony, 2027-01-02): no CLI
+   Tarde não há botão, tela nem base aplicada. A regra é exata sobre o
+   nome do posto, ignorando caixa, acento e espaços repetidos. */
+function cliNormText(s) {
+  return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toUpperCase().replace(/\s+/g, " ").trim();
+}
+function cliIsCliManhaPosto(posto) {
+  const nome = posto && typeof posto === "object" ? posto.name : posto;
+  return /^CLI[\s\-–—]*MANHA$/.test(cliNormText(nome));
+}
+function cliBaseEhCliManha(base) {
+  if (!base || typeof base !== "object") return false;
+  const turno = cliNormText(base.turno);
+  if (turno) return turno === "MANHA";
+  const titulo = cliNormText(base.titulo);
+  return /\bCLI\b/.test(titulo) && /\bMANHA\b/.test(titulo) &&
+    !/\bTARDE\b/.test(titulo);
+}
+
 function cliSlug(s) {
   return String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "")
     .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -83,6 +103,10 @@ function cliParseBase(tables, paragraphs) {
   const anoMatch = norm.match(/\b(20\d{2})\b/);
   if (anoMatch) ano = Number(anoMatch[1]);
   const turno = /TARDE/.test(norm) ? "Tarde" : /MANHA/.test(norm) ? "Manhã" : null;
+  if (turno !== "Manhã")
+    return { ok: false, error: turno === "Tarde"
+      ? "Documento do CLI Tarde recusado: a distribuição é somente do CLI Manhã."
+      : "Documento recusado: não identifiquei o CLI Manhã no título. A distribuição é somente do CLI Manhã." };
 
   const cal = tables[0];
   const diasRow = cal.findIndex(row => row.length >= 28 && row[0] === "1" && row[1] === "2");
@@ -327,6 +351,13 @@ function cliDistribute(base, ds, agentes, efetivoIds) {
   }
   return aloc;
 }
+/* Excluir pelo ✕ (agente não veio): sai do efetivo e a distribuição
+   é refeita na hora, só com os presentes — igual a clicar no nome
+   verdinho/vermelhinho ou em "Refazer automática". */
+function cliExcludeAndRedistribute(base, ds, agentes, efetivoIds, excluirId) {
+  const efetivo = (efetivoIds || []).filter(id => id !== excluirId);
+  return { efetivo, alocacao: cliDistribute(base, ds, agentes, efetivo) };
+}
 /* Permuta de posição exata entre dois agentes alocados. */
 function cliSwap(aloc, idA, idB) {
   let pa = null, pb = null;
@@ -355,9 +386,10 @@ function cliAlocFromIds(ids, agentes) {
   return out;
 }
 
-const CLI_DIST = { CLI_ESTACOES, CLI_ORDEM_VISUAL, cliEstacoesVisuais, cliTablesFromXml, cliParagraphsFromXml,
+const CLI_DIST = { CLI_ESTACOES, CLI_ORDEM_VISUAL, cliEstacoesVisuais,
+  cliNormText, cliIsCliManhaPosto, cliBaseEhCliManha, cliTablesFromXml, cliParagraphsFromXml,
   cliParseBase, cliParseDocxXml, cliReadDocxXml, cliParseDocxFile,
   cliAllAgents, cliIsDouglas, cliAgentsComDouglas, cliWeekdayIndex, cliDefaultEfetivo, cliDesiredCounts,
-  cliLeavingIndex, cliDistribute, cliSwap, cliAlocToIds, cliAlocFromIds };
+  cliLeavingIndex, cliDistribute, cliExcludeAndRedistribute, cliSwap, cliAlocToIds, cliAlocFromIds };
 if (typeof window !== "undefined") window.CLI_DIST = CLI_DIST;
 if (typeof module !== "undefined" && module.exports) module.exports = CLI_DIST;
