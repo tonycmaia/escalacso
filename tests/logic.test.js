@@ -188,7 +188,8 @@ if (config.equipe) {
 // preferência antiga automática sem agentes NÃO cria posto
 const soPreferencia = app.normalizeState({ version: 2, area: config.area, postosSemeados: true,
   settings: { tipologia: "1", inspetoria: "CLI" }, entries: [], observations: {}, vacations: [], team: [] }, config.area);
-assert.deepStrictEqual(soPreferencia.postos, [], "CLI padrão antigo não vira posto sozinho");
+assert.ok(!soPreferencia.postos.some(q => q.name === "CLI"),
+  "CLI padrão antigo não vira posto sozinho (só o efetivo de fábrica, pelo reparo 2.4.2)");
 assert.strictEqual(soPreferencia.settings.posto, null);
 // várias inspetorias antigas com agentes viram postos, sem perder ninguém
 const legado = app.normalizeState({ version: 2, area: config.area, postosSemeados: true,
@@ -376,6 +377,56 @@ console.log(`OK testes 2.2.2 ${config.area}: matrícula alfanumérica e fora do 
   assert.strictEqual(bkOk.state.postos.length, 11, "backup com a marca não ressuscita posto apagado");
 }
 console.log(`OK testes 2.3.0 ${config.area}: postos de fábrica, semeadura única, apagado não volta`);
+
+// 2.4.2 reparo: marca gravada sem semeadura (zero postos) não prende o efetivo
+{
+  const clone = o => JSON.parse(JSON.stringify(o));
+  const base = { version: 2, area: config.area, settings: { tipologia: "1", posto: null },
+    entries: [], observations: {}, vacations: [], postos: [], team: [] };
+  // Estado preso: postosSemeados=true, zero postos/agentes, sem exclusões
+  const preso = app.normalizeState({ ...clone(base), postosSemeados: true }, config.area);
+  assert.strictEqual(preso.postos.length, 12, "reparo semeia os 12 postos no estado preso");
+  assert.strictEqual(preso.team.length, 151, "reparo semeia os 151 agentes");
+  assert.strictEqual(preso.postosFabricaReparados, true, "reparo marcado como feito");
+  const presoDeNovo = app.normalizeState(clone(preso), config.area);
+  assert.strictEqual(presoDeNovo.postos.length, 12, "reparo não duplica ao reabrir");
+  // Depois do reparo, apagar todos de propósito NÃO ressuscita
+  for (const q of [...presoDeNovo.postos]) app.deletePosto(presoDeNovo, q.id);
+  assert.strictEqual(presoDeNovo.postos.length, 0);
+  assert.strictEqual(presoDeNovo.postosFabricaExcluidos.length, 12,
+    "exclusão de posto de fábrica fica registrada");
+  const apagouTudo = app.normalizeState(clone(presoDeNovo), config.area);
+  assert.strictEqual(apagouTudo.postos.length, 0, "apagado de propósito não volta");
+  assert.strictEqual(apagouTudo.team.length, 0);
+  // Instalação nova: apagar todos também não ressuscita (registro de exclusão)
+  const novo = app.normalizeState(app.emptyState(config.area), config.area);
+  for (const q of [...novo.postos]) app.deletePosto(novo, q.id);
+  assert.strictEqual(app.normalizeState(clone(novo), config.area).postos.length, 0,
+    "quem apagou todos numa instalação nova não recebe de volta");
+  // Apagou só alguns: os apagados não voltam, os demais ficam
+  const parcial = app.normalizeState(app.emptyState(config.area), config.area);
+  app.deletePosto(parcial, parcial.postos.find(q => q.name === "CLI Tarde").id);
+  const parcialReaberto = app.normalizeState(clone(parcial), config.area);
+  assert.strictEqual(parcialReaberto.postos.length, 11);
+  assert.ok(!parcialReaberto.postos.some(q => q.name === "CLI Tarde"));
+  // Tem posto próprio e nenhum de fábrica, com a marca: reparo não toca
+  const proprio = app.normalizeState({ ...clone(base), postosSemeados: true,
+    postos: [{ id: "meu", name: "Meu Posto" }],
+    team: [{ id: "eu", name: "Eu", matricula: "1", posto: "meu", tipologia: "1" }] },
+    config.area);
+  assert.strictEqual(proprio.postos.length, 1, "posto próprio sem fábrica não recebe reparo");
+  assert.strictEqual(proprio.postos[0].name, "Meu Posto");
+  // Marca + zero postos mas com exclusões registradas: não semeia
+  const excluiu = app.normalizeState({ ...clone(base), postosSemeados: true,
+    postosFabricaExcluidos: ["CLI Manhã"] }, config.area);
+  assert.strictEqual(excluiu.postos.length, 0,
+    "zero postos com exclusão registrada é escolha do usuário");
+  // Backup do estado reparado e depois apagado não ressuscita na importação
+  const bk = { app: "escala", area: config.area, version: 2, state: clone(apagouTudo) };
+  assert.strictEqual(app.validateBackup(bk, config.area).state.postos.length, 0,
+    "backup com exclusões registradas não ressuscita");
+}
+console.log(`OK testes 2.4.2 ${config.area}: reparo do estado preso sem ressuscitar apagado`);
 
 // Extrato: disponíveis em cima, utilizações embaixo, sem crédito esgotado
 {
